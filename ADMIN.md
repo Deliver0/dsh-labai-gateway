@@ -4,7 +4,26 @@
 
 ## 管理面板（平时用这个）
 
-双击 `winhost/admin.bat`：会先确保网关在跑，然后自动带管理员令牌打开浏览器里的可视化界面。
+**桌面上的「实验室 AI 网关」图标，双击就开。** 它做三件事：网关没跑就在后台拉起来（无窗口）、
+等它应答、用默认浏览器打开带令牌的管理页。关掉浏览器不影响网关。
+
+第一次用要先建快捷方式：
+
+```powershell
+cd winhost
+.venv\Scripts\python.exe tools\make_shortcut.py
+# 想顺便开机自启（计划任务，登录后自动起网关）：
+.venv\Scripts\python.exe tools\make_shortcut.py --startup
+```
+
+它会在桌面生成 `.lnk`，图标是现画的（`winhost/assets/gateway.ico`，深蓝底三根白柱），
+指向 `.venv\Scripts\pythonw.exe` + `winhost/tools/launch.py`。
+用 `pythonw` 而不是 `python`：它没有控制台窗口，双击不闪黑框。
+`launch.py` 用 `DETACHED_PROCESS` 启动网关，脱离父进程独立存活，关掉启动器也不会把它带走。
+出错会弹消息框 + 写 `winhost/logs/launcher.log`（没控制台时不然只能靠猜）。
+
+没有桌面图标时，双击 `winhost/admin.bat` 也能用，只是会闪一个控制台窗口。
+
 界面是 `winhost/admin.html`，挂在网关的 `/admin` 上，纯本地、不依赖外网。
 
 打开就是**用量监控**。页签上方是固定区域，不跟着页签切换：
@@ -24,72 +43,185 @@
 | --- | --- |
 | ① 用量监控（默认） | 两张图：最近 14 天按成员堆叠的每日用量（tokens）、**本月成员费用占比**环形图（按人民币分，圆心是本组本月估算费用）；表格里每人今日/本月调用与 tokens、**本月费用**，点「明细」看按模型拆分（含费用）、最近 20 次调用、他的 Key |
 | ② 发 Key & 审批 | 填姓名/邮箱/IP 一步生成 Key；待审批列表显示谁装好了、报到时间和来源 IP，点「通过」/「拒绝」 |
-| ③ 成员管理 | 停用 / 恢复 / 通过 / 拒绝 / 重发 Key / 吊销 Key |
+| ③ 成员管理 | 停用 / 恢复 / 通过 / 拒绝 / 重发 Key / 吊销 Key；**每人每天可花的金额**（和可选的每月 tokens 上限），点「改」当场生效，详见下面「额度」 |
 
 默认每 15 秒自动刷新。令牌来自 `config.json` 的 `admin_token`，bat 会自动带上；手动打开 `/admin` 时页面会让你粘一次。
 想直接落在某一页，加 `?tab=keys` 或 `?tab=members`（可以存成书签）。
 
 ### 费用是怎么算的
 
-页面上的「¥」都是**估算值**，不是账单。口径：
+页面上的「¥」是按官方价目表**算**出来的，不是 DeepSeek 给你的账单，但口径和账单一致：
 
 ```text
-费用 = (输入 tokens × 输入单价 + 输出 tokens × 输出单价) ÷ 1,000,000
+费用 = 缓存命中输入 × 命中价
+     + 缓存未命中输入 × 未命中价
+     + 输出 × 输出价
+     （单位：元 / 百万 tokens，三档各自再分高峰价和空闲价）
 ```
 
-单价在 `winhost/config.json` 的 `pricing` 里，按模型分开（元/百万 tokens，取自 DeepSeek 官网定价页）：
+单价在 `winhost/config.json` 的 `pricing` 里，取自官网定价页：
 
-| 模型 | 输入 | 输出 |
+| 模型 | 输入·缓存命中 | 输入·未命中 | 输出 |
+| --- | --- | --- | --- |
+| `deepseek-flash` | 0.04 / 0.02 | 2.0 / 1.0 | 8.0 / 4.0 |
+| `deepseek-v4-pro` | 0.30 / 0.15 | 9.0 / 4.5 | 27.0 / 13.5 |
+
+每格是「高峰价 / 空闲价」。**高峰**是北京时间周一至周五 9:00-12:00、14:00-18:00，
+其余时间（含整个周末）都算空闲，价格直接打五折。法定节假日官方也按空闲算，
+脚本判断不了，可以在 `config.json` 的 `holidays` 里补日期：
+
+```json
+"holidays": ["2026-10-01", "2026-10-02"]
+```
+
+**缓存命中是大头**。DSH 这类 Agent 工具每次请求都带着同一大段系统提示，
+命中缓存的部分只要 1/50 的价。网关从上游 `usage` 里读 `prompt_cache_hit_tokens`
+分开记账，所以页面上看到的是真实口径 —— 早期版本没分开记，会高估好几倍。
+
+### 对账（页面上那行「账户对账」）
+
+余额接口不实时：扣完费要过几分钟到十几分钟，`/user/balance` 才变。
+所以对账不是「查一次余额」，而是**隔一段时间记一条快照，用区间差值比**：
+
+- 管理页每次刷新，如果距上次快照超过 5 分钟，就自动查一次余额存下来；
+- 「刷新余额」按钮强制查一次；
+- 差值 = 最早快照余额 − 最新快照余额，和同一时间段的网关记账比。
+
+第一次打开时只有一条快照，会显示「余额快照还不够」，点一次「刷新余额」再来一次就有差值是了。
+
+判断规则：
+
+| 现象 | 意思 |
+| --- | --- |
+| 差额在 ±0.02 内 | 对上了（余额只精确到分，这点误差正常） |
+| 账户扣得比网关多 | 有人拿同一把 Key 绕过网关直连，或者有请求失败了但上游已计费 |
+| 网关记得比账户多 | 余额还没入账，等十几分钟再刷 |
+
+想自己跑一次严格校准（发 N 次固定大小的请求、前后查余额、算误差）：
+
+```bash
+cd winhost
+.venv\Scripts\python.exe tools\calibrate_cost.py -n 20 -c 48000
+```
+
+实测过：20 次、每次约 2.7 万 tokens 输入，网关记 ¥0.5553，账户实际扣 ¥0.55。
+差 0.005 元，就是余额只显示到分的精度下限。
+
+### 自助申请（同学不用先要 Key）
+
+同学双击安装脚本、填姓名邮箱，管理页 `② 发 Key & 审批` 右边就会出现一条：
+
+```text
+王五  wangwu@lab.local  [A1B2-C3D4]        [通过] [拒绝]
+提交 2026-11-28 08:49:32 · IP 10.16.35.77 · LAB-PC-07
+```
+
+点「通过」会自动做三件事：建成员（直接 active）、签发一把 Key（绑 `/24` 网段）、
+把 Key 存进申请记录。**同学那边脚本在轮询，几秒后自动拿到 Key 并写进配置**，
+全程不用你手动发。
+
+拒绝就点「拒绝」，可以填原因，同学屏幕上会看到。
+
+> 绑定的是 `/24`（比如 `10.16.35.0/24`）而不是单个 IP：同学换台机器、IP 尾数变了也不用重发，
+> 跨网段仍然用不了。要收紧就之后去 `③ 成员管理` 重发一把绑死单 IP 的。
+
+### 费用是怎么算的（旧版，已作废）
+
+<details>
+<summary>早期按「输入 × 2 + 输出 × 8」的算法，留作对照</summary>
+
+那个算法不区分缓存命中、不分峰谷，也不区分模型，会高估 2-5 倍。
+现在 `pricing` 里如果只写 `{input, output}` 两个数，代码会自动转成新结构
+（`input` 当高峰未命中价，命中价按它的 1%、输出按原值），不至于算出 0。
+
+</details>
+
+### 额度（按花费金额算，可以按人单独调）
+
+网关挡三件事，任一超了就直接拒绝，DSH 里会显示「当前请求的额度已用尽」：
+
+| 限制 | 默认值 | 在哪配 |
 | --- | --- | --- |
-| `deepseek-flash` | 2.0 | 8.0 |
-| `deepseek-v4-pro` | 9.0 | 27.0 |
+| **每人每天最多花多少钱** | `daily_cost`，默认 **¥3.00** | `config.json`（全组默认），也可按人单独设 |
+| 每人每月多少 tokens | 默认不限 | 管理页按人设（可选） |
+| 全组每月多少 tokens | `monthly_tokens`，默认 3000 万 | `config.json`（全组兜底） |
 
-两处会让它**偏高**，看数时心里有数：
+为什么不用「每天几条」：条数和真实成本对不上。一次轻量问答可能只花 0.002 元，
+一次带长上下文的 Agent 任务可能一次就花 2 元；按条数限，前者被冤枉、后者拦不住。
+按金额算就和页面上那个「¥」完全一致（同一套 `pricing` 单价、同样按模型分开计价）。
 
-- 用的是**高峰价**，DeepSeek 空闲时段半价；
-- 网关拿不到「缓存命中」的 token 数，命中的部分实际更便宜。
+按人调：**管理页 ③ 成员管理 → 「每日额度」那一列点「改」**，弹窗里两项都留空就是恢复默认。
+那一格会同时显示「今天已花多少」，超了的人还会标红的「已用满」。
+改完立刻生效，不用重启网关，对方也不用重新登录或重发 Key——他下一次请求就能过。
 
-想按实际账单校准，改 `pricing` 里的数字即可，改完重启网关生效；`pricing` 里也可以加一个 `"default"` 兜底档，防止新模型没配价格时算出 0。
+规则很简单：
 
-上表数字取自官网定价页，官方调价时以 <https://api-docs.deepseek.com/zh-cn/quick_start/pricing> 为准。
+- **每天金额**：留空 = 跟随 `config.json` 的默认值（那一格标「默认」）；填 `0` = 不限；
+  填数字 = 当天累计估算费用到这个数就拦，支持两位小数（比如 `2.5`）。
+- **每月 tokens**：留空 = 这个人不限（全组总上限照样管着他）；填数字 = 到了就拦。
+- 今天已经超支的人，额度调高后**马上能继续用**，不用等第二天。
+
+同样的操作也能走接口（脚本里用）：
+
+```bash
+curl -H "X-Admin-Token: $TOKEN" -H "Content-Type: application/json" \
+  -d '{"email":"zhangsan@lab.local","daily_cost":20,"monthly_tokens":null}' \
+  http://127.0.0.1:8800/gw/api/admin/members/limit
+```
+
+`daily_cost` / `monthly_tokens` 传 `null` 就是恢复默认。负数会 400，邮箱不存在会 404。
+
+判断顺序在 `app.py` 的 `quota_error()`：先看个人每天金额，再看个人每月 tokens，最后看全组每月 tokens。
+前两个的提示会写「让管理员在管理页把你这条额度调高」，第三个是「全组本月的总用量已达上限」——
+看到哪一句就知道该调哪个。金额的算法复用 `_usage_block()`，和表格、图表里的数字同一个来源，
+不会出现「页面显示花了 19 元但额度说 21 元」这种对不上的情况。
+
+> 早期版本按「每天 120 条消息」限，`members.daily_limit` 那一列是当时的遗留，
+> 现在代码里完全不读；第一次升级到按金额计时会被自动清空，免得 300 条被当成 300 元。
 
 ## 一名同学从零到能用的完整流程
 
-顺序不能反：**先拿到他报的 IP，才能签出绑在他机器上的 Key**。反过来先发 Key 再问 IP，
-他安装报到时会被 `ip_denied` 挡掉，得重签一次。
+**现在的流程只有两步**，不用先要 IP、也不用先发 Key：
 
-1. **同学先把姓名、邮箱、IP 报过来**。`README.md` 第 1 步给了查 IP 的现成命令
-   （`ipconfig | findstr /i "IPv4"`，取 `10.16` 开头那个），第 2 步列了要发的三样。
-   邮箱只是组内唯一标识，对方随便给个 `zhangsan@lab.local` 这种也行，不用真能收信。
-2. **你在管理页 ① 生成 Key**：姓名、邮箱、「允许使用的 IP」按他报的地址填。
-   - 填他发来的单个 IP（如 `10.16.35.100`）：**原样粘进去就行，不用换算成网段**，绑死一台机器最安全
-   - 填 `*`：不绑定，谁拿到都能用，最省事
-   - 填网段（如 `10.16.32.0/20`）：整个校园网段都放行，适合人多的组
-   生成后把 `sk-lab-…` 单独发给本人（只显示这一次）。此时成员是 `待审批`，Key 还不能用。
-3. **把安装链接发给他**（下面「发给同学的链接」那一条），他自己下载、双击、粘贴 Key。
-   `README.md` 第 3～4 步就是这一段：先完全退出 DSH，再下载运行。安装脚本会向网关 `/gw/api/claim`
-   报到，记下报到时间、来源 IP、机器名，并提示他等审批。
-4. **管理页 ① 的待审批列表出现这个人**，核对姓名和 IP 后点「通过」。成员变 `正常`，Key 立刻生效。
-5. 他重新打开 DSH 即可使用；也能在 `127.0.0.1:8801/__labai/status` 看到 `approval.status` 从 `pending` 变 `active`。
+1. **把安装文件夹（或 GitHub 的 ZIP）发给同学**，让他双击 `一键安装.bat`。
+   脚本自己找网关、自己提交申请，屏幕上会给他一个申请码（如 `A1B2-C3D4`）。
+2. **你打开管理页 `② 发 Key & 审批`**，右边「自助申请」里能看到他的姓名、邮箱、来源 IP、机器名。
+   点「通过」→ 自动建成员 + 发 Key（绑 `/24`）→ 他那边几秒后自动装好。
+   他重启 DSH 就能在模型选择里看到 `Lab436`。
+
+他不用报 IP，你也不用私聊发 Key。拒绝就点「拒绝」，可以填原因。
+
+<details>
+<summary>老流程（手动发 Key）还留着，需要时能用</summary>
+
+1. **同学报姓名、邮箱、IP**（`ipconfig | findstr /i "IPv4"`，取 `10.16` 开头那个）。
+2. **你在管理页 ② 生成 Key**：「允许使用的 IP」填他报的地址（原样粘，不用换算）。
+   生成后把 `sk-lab-…` 单独发给本人。此时成员是 `待审批`，Key 还不能用。
+3. **他双击 `一键安装.bat`**，脚本问 Key 时直接粘贴（不填姓名邮箱，就不会走自助申请）。
+4. **管理页 ② 的「待审批」出现这个人**，核对后点「通过」。
+5. 他重新打开 DSH 即可使用。
+
+顺序不能反：先发 Key 再问 IP 的话，他报到时会被 `ip_denied` 挡掉，得重签一次。
+</details>
 
 状态：`pending` 待审批 → `active` 正常 → `disabled` 停用/拒绝 → `active` 恢复。
-待审批期间所有 API 请求返回 403，但**可以先签 Key**（发 Key 本来就在审批之前，管理页 ① 就是一步做完）。停用期间 API、网页登录、签新 Key 都会被拒。
+待审批期间所有 API 请求返回 403，但可以先签 Key。停用期间 API、网页登录、签新 Key 都会被拒。
 
-> 兜底：就算同学那步没报到成功，DSH 启动时的 `/v1/models` 也会在网关侧自动登记，人一样会出现在待审批列表里。
+> 兜底：就算同学那步没报到成功，DSH 启动时的 `/v1/models` 也会在网关侧自动登记。
 
 ## 发给同学的链接（只发这一个）
 
 ```
-https://github.com/Deliver0/dsh-labai-gateway/releases/latest/download/LabAI-Setup.bat
+https://github.com/Deliver0/dsh-labai-gateway/archive/refs/heads/main.zip
 ```
 
-这是 **Release 资产 `LabAI-Setup.bat`**（内容就是 `install-online.bat` 的副本），双击会自动从 GitHub 拉完整插件再进入粘贴 Key 流程。
-链接固定不变，插件代码更新只要 push 到 `main` 即可；**只有改了 `install-online.bat` 本身**，才需要把新副本重新传到 Release 覆盖同名资产。
+或者打开 <https://github.com/Deliver0/dsh-labai-gateway> → 绿色 `Code` → `Download ZIP`。
+解压后双击里面的 **`一键安装.bat`**。
+
+`raw.githubusercontent.com` 在本校网络不通，jsDelivr 会拦 `.bat`，所以分发只走
+`github.com` / Release，别改成 raw 或 CDN 链接。
 
 浏览器/Windows 可能提示「此文件不安全」，让同学点「保留 → 仍要运行」即可（未签名的实验室脚本，正常现象）。
-备用链接（下载 ZIP 自己解压）：<https://github.com/Deliver0/dsh-labai-gateway/archive/refs/heads/main.zip>，
-或打开仓库点 `Code → Download ZIP`。`raw.githubusercontent.com` 在本校网络不通，
-jsDelivr 会拦 `.bat`，所以分发只走 `github.com` / Release，别改成 raw 或 CDN 链接。
 
 ## 命令行（不想开界面时）
 
@@ -184,10 +316,28 @@ node bin/smoke.mjs      # 5 项：对真实网关跑模型列表、非流式、S
 node test/setup-cases.mjs
 ```
 
+```powershell
+# 校准：发 N 次大输入请求，前后查余额，看网关记账和实际扣费差多少
+# 默认 20 次 × 约 2.7 万 tokens，消耗 0.5 元左右；会建一个测试 Key
+.\.venv\Scripts\python.exe tools\calibrate_cost.py
+.\.venv\Scripts\python.exe tools\calibrate_cost.py -n 40 -m deepseek-v4-pro
+```
+
+```powershell
+# 验证一键安装脚本（不碰真实 ~/.dsh）：全新配置 / 已有 llm-pi-ai 冲突检测 / 幂等 / 卸载还原
+$T = "C:\tmp\dshtest"
+New-Item -ItemType Directory -Force "$T\profiles\desktop" | Out-Null
+Set-Content "$T\profiles\desktop\cordis.patch.yml" "- id: ui-theme`n  config:`n    fontSize: 16"
+cd dsh-plugin
+.\install-labai.ps1 -DshHome $T -Gateway 127.0.0.1 -Key sk-lab-test -Yes
+.\install-labai.ps1 -DshHome $T -Uninstall
+```
+
 ```bash
 # 改了 admin.html 之后跑这个：抽 <script> 在 stub DOM 里执行渲染函数，校验
 # SVG 结构、柱高/坐标是否为 NaN、饼图百分比是否合计 100%、圆心是不是人民币、
 # 今日/本月两根花费条的色段数、占比、合计对不对，同一个人两条颜色是否一致，12 人会不会撞色，
+# 成员表里额度上限的「默认 / 单独设 / 不限 / 已用满」四种显示，
 # 以及页签顺序、「卡片已删掉」这类结构约束
 node winhost/tools/check_charts.mjs                 # 用内置样例
 node winhost/tools/check_charts.mjs usage.json      # 用 /gw/api/admin/usage 的真实返回
