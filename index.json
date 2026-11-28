@@ -5,7 +5,7 @@
     "zh": "实验室 AI 网关插件索引"
   },
   "description": {
-    "en": "Private DSH plugin index for the lab AI gateway. A lab-issued API key and campus network access are required.",
+    "en": "Private DSH plugin index for the lab AI gateway. Campus network access required; keys are issued by the admin.",
     "zh": "实验室内部 DSH 插件索引。需要管理员签发的 API Key，并接入实验室所在校园网。"
   },
   "metadata": {
@@ -25,8 +25,8 @@
       "name": "dsh-labai-gateway",
       "title": "Deliver0/dsh-labai-gateway",
       "description": {
-        "en": "Keep DSH pointed at 127.0.0.1:8801 forever. The plugin discovers the lab gateway's current IP automatically after DHCP changes, and injects your personal API key locally.",
-        "zh": "实验室 AI 网关 DSH 插件。工具里固定填 127.0.0.1:8801，网关 DHCP 换 IP 后自动发现新地址并重试，本机自动注入个人 Key，SSE 流式原样透传。"
+        "en": "Connect DSH to the lab AI gateway in one double-click: type your name and email, the admin approves, and the script writes the provider config for you. No plugin, no Node, no manual key exchange.",
+        "zh": "实验室 AI 网关接入。双击一个脚本、填姓名邮箱，管理员在管理页点一下通过就装好了 —— 不用装插件、不用先要 Key、不用自己填地址。网关换 IP 双击「修复连接」自动重找。"
       },
       "homepage": "https://github.com/Deliver0/dsh-labai-gateway",
       "repository": {
