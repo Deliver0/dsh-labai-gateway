@@ -14,10 +14,14 @@
 
 只点窗口右上角的 × 不算退出 —— 配置被占着的话改不进去。
 
-## 第 3 步：下载 [一键安装.bat](https://raw.githubusercontent.com/Deliver0/dsh-labai-gateway/main/%E4%B8%80%E9%94%AE%E5%AE%89%E8%A3%85.bat) 并运行
+## 第 3 步：下载并运行
+
+点这里 [**下载安装包**](https://github.com/Deliver0/dsh-labai-gateway/archive/refs/heads/main.zip)，解压，双击里面的 **`一键安装.bat`**。
 
 - 提示「此文件不安全 / 未知发布者」→ 点「更多信息」→「仍要运行」。
 - 蓝底的 SmartScreen 窗口 → 点「更多信息」→「仍要运行」。
+
+> 只拿到 `一键安装.bat` 一个文件也能用（比如群里转发的），它会自己去下载缺的部分。
 
 脚本会自己找网关（大概十几秒），然后问你两件事：
 
@@ -53,7 +57,7 @@
 
 九成是网关换了 IP，或者你换了网。
 
-**先试这个**：下载 [修复连接.bat](https://raw.githubusercontent.com/Deliver0/dsh-labai-gateway/main/%E4%BF%AE%E5%A4%8D%E8%BF%9E%E6%8E%A5.bat) 并运行。
+**先试这个**：[下载](https://github.com/Deliver0/dsh-labai-gateway/archive/refs/heads/main.zip) 并运行 `修复连接.bat`。
 它会重新找一遍网关、把新地址写进配置，Key 用上次存的，不用重新输入。看到「修好了」就重启 DSH。
 
 还不行，看屏幕上具体报什么错：
@@ -65,14 +69,13 @@
 | 当前请求的额度已用尽 | 今天花超了 | 找管理员调高你这条额度，或者明天再来 |
 | 你的 cordis.patch.yml 里已经有一段 llm-pi-ai | 你自己配过中转站 | 按屏幕提示手工加一段，或者找管理员 |
 
-最后一招：把 [一键安装.bat](https://raw.githubusercontent.com/Deliver0/dsh-labai-gateway/main/%E4%B8%80%E9%94%AE%E5%AE%89%E8%A3%85.bat) 再跑一遍。它会沿用上次的 Key，不会重复申请。
+最后一招：把 `一键安装.bat` 再跑一遍。它会沿用上次的 Key，不会重复申请。
 
 **别自己改 DSH 里的地址，也别把 Key 转给别人。**
 
 ## 卸载
 
-把 [install-labai.ps1](https://raw.githubusercontent.com/Deliver0/dsh-labai-gateway/main/install-labai.ps1) 下载到任意文件夹，
-在那个文件夹里开 PowerShell 跑：
+在解压出来的文件夹里开 PowerShell（文件夹空白处右键 →「在终端中打开」），跑：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install-labai.ps1 -Uninstall

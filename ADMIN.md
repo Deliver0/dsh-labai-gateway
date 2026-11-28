@@ -221,6 +221,10 @@ https://github.com/Deliver0/dsh-labai-gateway/archive/refs/heads/main.zip
 `raw.githubusercontent.com` 在本校网络不通，jsDelivr 会拦 `.bat`，所以分发只走
 `github.com` / Release，别改成 raw 或 CDN 链接。
 
+不过可以只把 `一键安装.bat` 单个文件丢群里 —— 它旁边没有 `install-labai.ps1` 时，
+会自己从 `github.com` 拉仓库 ZIP 取出脚本（先写同目录，不行再写 `%LOCALAPPDATA%\LabAI`），
+所以微信转发一个 `.bat` 也能装上。README 里也是按这条路写的。
+
 浏览器/Windows 可能提示「此文件不安全」，让同学点「保留 → 仍要运行」即可（未签名的实验室脚本，正常现象）。
 
 ## 命令行（不想开界面时）

@@ -7,8 +7,9 @@ rem
 rem  Also: inside an if(...) block, an unescaped "(" or ")" in echo text ends
 rem  the block. Use ^( ^) or avoid parentheses entirely.
 rem
-rem  Standalone mode: the README links straight to this single file. If
-rem  install-labai.ps1 is not sitting next to it, fetch it from GitHub first.
+rem  Standalone mode: if install-labai.ps1 is not sitting next to this file, pull
+rem  the repo ZIP from github.com and take the script out of it. raw.githubuser-
+rem  content.com is unreachable from the lab network, github.com is not.
 rem ---------------------------------------------------------------------------
 chcp 65001 >nul
 setlocal
@@ -46,10 +47,9 @@ call :fetch "%PS1%"
 if exist "%PS1%" goto :haveps
 
 echo.
-echo [ERROR] Cannot download the installer script.
-echo   Ask the admin for the whole folder and run this file from
-echo   inside it, or open:
-echo   https://github.com/%REPO%
+echo [ERROR] Cannot download the installer from GitHub.
+echo   Check that you are on the campus network, or ask the
+echo   admin for the whole folder.
 echo.
 pause
 exit /b 1
@@ -76,17 +76,28 @@ pause
 exit /b %RC%
 
 rem ---------------------------------------------------------------------------
-rem  :fetch <target> - download install-labai.ps1, return 0 when it looks sane
+rem  :fetch <target> - materialise install-labai.ps1 at <target>
 rem ---------------------------------------------------------------------------
 :fetch
 if exist "%~1" del /f /q "%~1" >nul 2>nul
-curl.exe -fsSL --max-time 60 "https://raw.githubusercontent.com/%REPO%/%BRANCH%/install-labai.ps1" -o "%~1" >nul 2>nul
-if exist "%~1" for %%A in ("%~1") do if %%~zA GTR 5000 goto :fetchok
-curl.exe -fsSL --max-time 60 "https://github.com/%REPO%/raw/%BRANCH%/install-labai.ps1" -o "%~1" >nul 2>nul
-if exist "%~1" for %%A in ("%~1") do if %%~zA GTR 5000 goto :fetchok
-powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/%REPO%/%BRANCH%/install-labai.ps1' -OutFile '%~1' } catch { }" >nul 2>nul
+set "ZIP=%TEMP%\labai-installer.zip"
+set "DIR=%TEMP%\labai-installer"
+if exist "%ZIP%" del /f /q "%ZIP%" >nul 2>nul
+if exist "%DIR%" rmdir /s /q "%DIR%" >nul 2>nul
+
+curl.exe -fsSL --max-time 120 "https://github.com/%REPO%/archive/refs/heads/%BRANCH%.zip" -o "%ZIP%" >nul 2>nul
+if not exist "%ZIP%" powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/%REPO%/archive/refs/heads/%BRANCH%.zip' -OutFile '%ZIP%' } catch { }" >nul 2>nul
+if not exist "%ZIP%" exit /b 1
+
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%DIR%' -Force } catch { }" >nul 2>nul
+for /r "%DIR%" %%F in (install-labai.ps1) do copy /y "%%F" "%~1" >nul 2>nul
+
 if exist "%~1" for %%A in ("%~1") do if %%~zA GTR 5000 goto :fetchok
 if exist "%~1" del /f /q "%~1" >nul 2>nul
+if exist "%ZIP%" del /f /q "%ZIP%" >nul 2>nul
+if exist "%DIR%" rmdir /s /q "%DIR%" >nul 2>nul
 exit /b 1
 :fetchok
+if exist "%ZIP%" del /f /q "%ZIP%" >nul 2>nul
+if exist "%DIR%" rmdir /s /q "%DIR%" >nul 2>nul
 exit /b 0
