@@ -51,7 +51,7 @@
           "source": {
             "type": "git",
             "url": "https://github.com/Deliver0/dsh-labai-gateway",
-            "commit": "1313a9386bf48e962e3de0dcf774914733af03a5"
+            "commit": "4d5ef65e7464adf76b2d7269872673a201d3aa41"
           },
           "engines": {
             "dsh": ">=0.2.1"
