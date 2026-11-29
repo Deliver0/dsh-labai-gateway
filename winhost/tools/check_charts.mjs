@@ -222,8 +222,12 @@ sandbox.__renderMembers(limitPeople);
 const memOut = made.get('memberTable').innerHTML;
 const rowOf = (name) => (memOut.split('<tr>').find(r => r.includes(name)) || '');
 
-check('每人都有一个「改」按钮', (memOut.match(/openLimit\('/g) || []).length === limitPeople.length,
-  (memOut.match(/openLimit\('/g) || []).length + ' / 期望 ' + limitPeople.length);
+// 按钮现在走 data-em + this.dataset.em（邮箱不拼进 onclick，避免存储型 XSS）
+const limitBtns = (memOut.match(/onclick="openLimit\(this\.dataset\.em\)"/g) || []).length;
+check('每人都有一个「改」按钮', limitBtns === limitPeople.length,
+  limitBtns + ' / 期望 ' + limitPeople.length);
+check('「改」按钮的邮箱放在 data-em 里，不在 onclick 里拼',
+  limitBtns > 0 && !/openLimit\('|openLimit\(&/.test(memOut));
 check('额度单位是元，不是条数', !/条<\/span>|\d+ 条/.test(memOut));
 check('没单独设的标「默认」并显示默认金额',
   rowOf('默认人').includes('默认') && rowOf('默认人').includes('¥60.00'));
@@ -248,6 +252,16 @@ check('本月条紧跟在今日条下面、也在页签之前',
   html.indexOf('id="todayBox"') < html.indexOf('id="monthBox"')
   && html.indexOf('id="monthBox"') < html.indexOf('<nav class="tabs">'));
 check('两个框用的是同一套样式类', (html.match(/<section class="today" id="/g) || []).length === 2);
+
+// ---------- 防回归：别把数据拼进 onclick 的 JS 字符串 ----------
+// esc() 只做 HTML 实体转义。&#39; 在 HTML 解析后会还原成 '，于是能闭合
+// onclick="fn('...')" 里的 JS 字符串 —— 邮箱、姓名都是用户自己填的，
+// 拼进去就是一个存储型 XSS，中招的是点按钮的管理员。
+console.log('\n[注入防护]');
+const badOnclick = (html.match(/onclick="[A-Za-z]+\(\\'/g) || []).length;
+check('源码里没有把变量拼进 onclick 的 JS 字符串', badOnclick === 0, badOnclick + ' 处');
+check('onclick 里没有出现 esc( 的结果（应改用 data-* 属性）',
+  !/onclick="[^"]*esc\(/.test(html));
 
 console.log(fail ? '\n结果：' + fail + ' 项失败\n' : '\n结果：全部通过\n');
 if (fail) process.exitCode = 1;

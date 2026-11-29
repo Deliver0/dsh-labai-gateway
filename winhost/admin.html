@@ -601,8 +601,8 @@ function renderApplications(apps) {
         '<span class="muted">' + esc(a.email) + '</span>' +
         '<span class="badge pending">' + code + '</span>' +
         '<span class="acts">' +
-          '<button class="btn ok sm" onclick="approveApply(\'' + code + '\')">通过</button>' +
-          '<button class="btn bad sm" onclick="rejectApply(\'' + code + '\')">拒绝</button>' +
+          '<button class="btn ok sm" data-code="' + code + '" onclick="approveApply(this.dataset.code)">通过</button>' +
+          '<button class="btn bad sm" data-code="' + code + '" onclick="rejectApply(this.dataset.code)">拒绝</button>' +
         '</span></div>' +
       '<div class="meta">提交 ' + esc(ts(a.created_at)) +
         '　·　IP ' + esc(a.ip || '未知') +
@@ -786,12 +786,16 @@ function renderPending(members) {
         '<span class="muted">' + esc(m.email) + '</span>' +
         (reported ? '<span class="badge active">已报到</span>' : '<span class="badge pending">未报到</span>') +
         '<span class="acts">' +
-          '<button class="btn ok sm" onclick="approve(\'' + esc(m.email) + '\')">通过</button>' +
-          '<button class="btn bad sm" onclick="reject(\'' + esc(m.email) + '\')">拒绝</button>' +
+          /* 邮箱必须走 data- 属性，不能拼进 onclick="fn('...')"：
+             esc() 只做 HTML 实体转义，&#39; 在 HTML 解析后会还原成 '，
+             于是能闭合 JS 字符串 —— 邮箱是学生自己在申请页填的，
+             拼进去就是一个存储型 XSS，受害者是点「通过」的管理员。 */
+          '<button class="btn ok sm" data-em="' + esc(m.email) + '" onclick="approve(this.dataset.em)">通过</button>' +
+          '<button class="btn bad sm" data-em="' + esc(m.email) + '" onclick="reject(this.dataset.em)">拒绝</button>' +
         '</span></div>' +
       '<div class="meta">' + meta + '</div>' +
       '<div class="meta">Key：' + (m.key_prefix ? '<code>' + esc(m.key_prefix) + '</code>' :
-        '<span class="muted">还没签发</span>　<button class="btn ghost sm" onclick="prefill(\'' + esc(m.email) + '\')">去发 Key</button>') +
+        '<span class="muted">还没签发</span>　<button class="btn ghost sm" data-em="' + esc(m.email) + '" onclick="prefill(this.dataset.em)">去发 Key</button>') +
       '</div></div>';
   }).join('');
 }
@@ -861,7 +865,7 @@ function renderUsage(members, daily, summary) {
       '<td class="num">' + num(m.month.calls) + '</td><td class="num">' + num(m.month.total_tokens) + '</td>' +
       '<td class="num">' + money3(m.month.cost) + '</td>' +
       '<td class="num">' + num(m.total.total_tokens) + '</td><td class="muted">' + ts(m.last_used_at) + '</td>' +
-      '<td><button class="btn ghost sm" onclick="showDetail(\'' + esc(m.email) + '\')">明细</button></td></tr>').join('') +
+      '<td><button class="btn ghost sm" data-em="' + esc(m.email) + '" onclick="showDetail(this.dataset.em)">明细</button></td></tr>').join('') +
     '</tbody>';
 }
 
@@ -1006,7 +1010,7 @@ function limitCell(m) {
   const spentTxt = spent <= 0 ? '¥0.00' : (spent < 0.01 ? '<¥0.01' : money3(spent));
   return '<span class="limit-cell">' + txt + tag +
     (full ? '<span class="badge disabled" style="background:#fff1f2;color:#be123c">已用满</span>' : '') +
-    '<button onclick="openLimit(\'' + e + '\')">改</button></span>' +
+    '<button data-em="' + e + '" onclick="openLimit(this.dataset.em)">改</button></span>' +
     '<div class="sub">本月已花 ' + spentTxt + '</div>';
 }
 
@@ -1018,17 +1022,19 @@ function renderMembers(members) {
     '<th>通过时间</th><th>报到 IP</th><th>Key</th><th>备注</th><th>操作</th></tr></thead><tbody>' +
     members.map(m => {
       const e = esc(m.email);
+      /* 一律走 data-em + this.dataset.em：邮箱是用户可控的，拼进 onclick 的
+         JS 字符串里就是一个存储型 XSS（esc 挡不住 &#39; 被还原成引号）。 */
       let acts = '';
       if (m.status === 'pending') {
-        acts = '<button class="btn ok sm" onclick="approve(\'' + e + '\')">通过</button> ' +
-               '<button class="btn bad sm" onclick="reject(\'' + e + '\')">拒绝</button> ';
+        acts = '<button class="btn ok sm" data-em="' + e + '" onclick="approve(this.dataset.em)">通过</button> ' +
+               '<button class="btn bad sm" data-em="' + e + '" onclick="reject(this.dataset.em)">拒绝</button> ';
       } else if (m.status === 'active') {
-        acts = '<button class="btn bad sm" onclick="disable(\'' + e + '\')">停用</button> ';
+        acts = '<button class="btn bad sm" data-em="' + e + '" onclick="disable(this.dataset.em)">停用</button> ';
       } else {
-        acts = '<button class="btn ok sm" onclick="enable(\'' + e + '\')">恢复</button> ';
+        acts = '<button class="btn ok sm" data-em="' + e + '" onclick="enable(this.dataset.em)">恢复</button> ';
       }
-      acts += '<button class="btn ghost sm" onclick="prefill(\'' + e + '\')">重发 Key</button> ';
-      acts += '<button class="btn ghost sm" onclick="revoke(\'' + e + '\')">吊销 Key</button>';
+      acts += '<button class="btn ghost sm" data-em="' + e + '" onclick="prefill(this.dataset.em)">重发 Key</button> ';
+      acts += '<button class="btn ghost sm" data-em="' + e + '" onclick="revoke(this.dataset.em)">吊销 Key</button>';
       return '<tr><td><b>' + esc(m.name) + '</b></td><td>' + e + '</td><td>' + badge(m.status) + '</td>' +
         '<td class="limit-td">' + limitCell(m) + '</td>' +
         '<td class="muted">' + ts(m.approved_at) + '</td>' +
@@ -1195,7 +1201,7 @@ async function showDetail(email) {
       : '';
     let h = '<h2>' + esc(m.name) + ' <span class="muted" style="font-weight:400">' + esc(m.email) +
       '</span> ' + badge(m.status) +
-      ' <button class="btn ghost sm" onclick="openLimit(\'' + esc(m.email) + '\')">改额度</button></h2>' +
+      ' <button class="btn ghost sm" data-em="' + esc(m.email) + '" onclick="openLimit(this.dataset.em)">改额度</button></h2>' +
       '<p class="hint">今日 ' + num(d.today.calls) + ' 次 / ' + num(d.today.total_tokens) +
       ' tokens（' + money3(d.today.cost) + '）　·　本月 ' + num(d.month.calls) + ' 次 / ' +
       num(d.month.total_tokens) + ' tokens（' + money3(d.month.cost) + '，额度 ' + capTxt +
