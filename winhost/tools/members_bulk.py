@@ -5,6 +5,7 @@
     python tools/members_bulk.py disable-all     # 先备份，再全部停用
     python tools/members_bulk.py restore         # 用最近一次备份恢复
     python tools/members_bulk.py restore data/members-status-20261129-2330.json
+    python tools/members_bulk.py balance 12      # 最近 12 小时的余额变化（默认 12）
 
 停用只改 `members.status`，不删任何东西：Key、用量、门户账号、会话都还在，
 恢复后原样可用。停用期间：
@@ -132,6 +133,41 @@ def cmd_enable_all() -> None:
     print(f"已把 {n} 人全部启用（包括本来就该停用的，慎用）。")
 
 
+def cmd_balance(hours: int = 12) -> None:
+    """最近 N 小时的余额快照，按小时汇总扣了多少钱。
+
+    做隔离实验时用这个看：全停了之后余额还在掉，就说明花的不是同学。
+    """
+    with connect() as c:
+        rows = list(c.execute(
+            "SELECT ts, balance FROM balance_snapshots ORDER BY id DESC LIMIT 2000"))
+    if len(rows) < 2:
+        print("快照还不够（至少两条才能算差值）。")
+        return
+    rows.reverse()
+    cut = datetime.now().astimezone().timestamp() - hours * 3600
+    rows = [r for r in rows
+            if datetime.fromisoformat(r["ts"]).timestamp() >= cut] or rows[-2:]
+
+    print(f"{'时间(北京)':<18} {'余额':>10} {'这段扣了':>10}")
+    print("-" * 42)
+    total = 0.0
+    for prev, cur in zip(rows, rows[1:]):
+        d = round(float(prev["balance"]) - float(cur["balance"]), 2)
+        total += d
+        t = datetime.fromisoformat(cur["ts"]).astimezone()
+        flag = "  ←" if d > 0 else ""
+        print(f"{t.strftime('%m-%d %H:%M:%S'):<18} {float(cur['balance']):>10.2f} "
+              f"{('%.2f' % d) if d else '—':>10}{flag}")
+    print("-" * 42)
+    first = datetime.fromisoformat(rows[0]["ts"]).astimezone()
+    last = datetime.fromisoformat(rows[-1]["ts"]).astimezone()
+    span = (last - first).total_seconds() / 3600
+    print(f"近 {span:.1f} 小时共扣 {total:.2f} 元，{len(rows)} 个快照点")
+    if total > 0:
+        print(f"平均每小时 {total / max(span, 0.01):.2f} 元")
+
+
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     cmd = (sys.argv[1] if len(sys.argv) > 1 else "status").lower()
@@ -143,6 +179,8 @@ def main() -> None:
         cmd_restore(sys.argv[2] if len(sys.argv) > 2 else None)
     elif cmd == "enable-all":
         cmd_enable_all()
+    elif cmd == "balance":
+        cmd_balance(int(sys.argv[2]) if len(sys.argv) > 2 else 12)
     else:
         print(__doc__)
         raise SystemExit(2)
