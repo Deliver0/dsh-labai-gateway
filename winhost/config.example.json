@@ -1,0 +1,48 @@
+{
+  "_说明": "这是模板，不是运行用的配置。双击 install.bat 跑 setup.ps1 会自动生成 config.json（随机令牌 + 你的 Key）。只有想手改模型/单价/额度时才需要照这份抄。",
+
+  "port": 8800,
+
+  "_admin_token": "管理面板的令牌。setup 会自动生成 32 位随机串；手动填的话至少 16 位。",
+  "admin_token": "",
+  "_jwt_secret": "签发登录 cookie 用，setup 自动生成。换掉会让所有人重新登录。",
+  "jwt_secret": "",
+
+  "_deepseek_api_key": "DeepSeek 官网的 Key，整个组共用这一个。",
+  "deepseek_api_key": "",
+  "deepseek_base": "https://api.deepseek.com",
+
+  "models": [
+    { "id": "deepseek-flash", "name": "DeepSeek Flash" },
+    { "id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro" }
+  ],
+  "default_model": "deepseek-flash",
+
+  "_monthly_cost": "每人每月最多花多少钱（元）。0 = 不限。可以按人单独改，见 ADMIN.md。",
+  "monthly_cost": 60.0,
+  "_monthly_tokens": "全组每月 token 兜底上限。",
+  "monthly_tokens": 30000000,
+
+  "_pricing": "元/百万 tokens，分「缓存命中 / 未命中 / 输出」三档，每档再分高峰与空闲。数字以 DeepSeek 官网为准。",
+  "pricing": {
+    "deepseek-flash": {
+      "cache_hit": { "peak": 0.04, "offpeak": 0.02 },
+      "cache_miss": { "peak": 2.0, "offpeak": 1.0 },
+      "output": { "peak": 8.0, "offpeak": 4.0 }
+    },
+    "deepseek-v4-pro": {
+      "cache_hit": { "peak": 0.3, "offpeak": 0.15 },
+      "cache_miss": { "peak": 9.0, "offpeak": 4.5 },
+      "output": { "peak": 27.0, "offpeak": 13.5 }
+    }
+  },
+
+  "_holidays": "法定节假日官方也按空闲计价，脚本判断不了，手动列出来（YYYY-MM-DD）。",
+  "holidays": [],
+
+  "token_ttl_hours": 12,
+  "cookie_secure": false,
+  "invite_ttl_hours": 24,
+  "auto_approve": true,
+  "identity_mode": "device"
+}

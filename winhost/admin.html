@@ -1,0 +1,1203 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>实验室 AI 网关 · 管理面板</title>
+<style>
+  :root {
+    --bg: #ffffff; --card: #ffffff; --line: #e8eaee; --text: #1f2937;
+    --muted: #6b7280; --brand: #2563eb; --brand-soft: #eff6ff;
+    --ok: #059669; --ok-soft: #ecfdf5; --warn: #d97706; --warn-soft: #fffbeb;
+    --bad: #e11d48; --bad-soft: #fff1f2;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  .wrap { max-width: 1220px; margin: 0 auto; padding: 24px 20px 60px; }
+  header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 20px; }
+  h1 { font-size: 20px; margin: 0; font-weight: 650; letter-spacing: .2px; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .spacer { flex: 1; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; background: var(--muted); }
+  .dot.on { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+  .dot.off { background: var(--bad); box-shadow: 0 0 0 3px var(--bad-soft); }
+  /* 今日每人花费：所有人挤在一根条里，条上方标名字。
+     名字的位置由 JS 量出真实像素后再摆（见 layoutSpendLabels），否则小份额会叠成一团。 */
+  .today {
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 18px 20px 16px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(16,24,40,.04);
+  }
+  .today-head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 14px; }
+  .today-head h2 { margin: 0 0 3px; font-size: 14px; font-weight: 650; color: #111827; }
+  .today-head .cap { color: var(--muted); font-size: 11px; }
+  .today-total { margin-left: auto; text-align: right; flex: none; }
+  .today-total span { display: block; color: var(--muted); font-size: 11px; }
+  .today-total b {
+    font-size: 23px; font-weight: 650; letter-spacing: -.4px;
+    font-variant-numeric: tabular-nums; color: #111827;
+  }
+  .today-bar { position: relative; }
+  .tlabels { position: absolute; top: 0; left: 0; right: 0; height: 0; }
+  .tlabel {
+    position: absolute; top: 0; left: 0; font-size: 11.5px; line-height: 16px;
+    color: #4b5563; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .tlabel i { width: 7px; height: 7px; border-radius: 2px; flex: none; }
+  .tlabel b { color: #111827; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tbar { display: flex; height: 38px; border-radius: 8px; overflow: hidden; background: #f1f3f6; }
+  .tbar > i { display: block; height: 100%; min-width: 2px; transition: filter .15s; }
+  .tbar > i:hover { filter: brightness(1.08); }
+  .tbar > i + i { box-shadow: inset 2px 0 0 #ffffff; }
+  .today-foot { margin-top: 11px; font-size: 11px; color: var(--muted); }
+
+
+  /* 用量图表 */
+  .charts { display: grid; grid-template-columns: 1.5fr 1fr; gap: 14px; margin-bottom: 18px; }
+  @media (max-width: 880px) { .charts { grid-template-columns: 1fr; } }
+  /* 账户对账那一行：余额、实扣、记账、差额挤在一根条里 */
+  .recon { margin-bottom: 18px; }
+  .recon-row {
+    display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
+    padding: 11px 16px; background: #fff; border: 1px solid var(--line);
+    border-radius: 10px; font-size: 13px; color: var(--text);
+  }
+  .recon-title { font-weight: 600; }
+  .recon-row b { font-variant-numeric: tabular-nums; }
+  .recon-note {
+    margin-top: 7px; padding: 0 4px; font-size: 12px; color: var(--muted); line-height: 1.65;
+  }
+  .chart {
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 16px 18px 14px; box-shadow: 0 1px 2px rgba(16,24,40,.04);
+  }
+  .chart h3 { margin: 0 0 3px; font-size: 13px; font-weight: 650; color: #111827; }
+  .chart .cap { color: var(--muted); font-size: 11px; margin-bottom: 12px; }
+  .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .chart svg.donut { max-width: 184px; margin: 2px auto 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 7px 14px; margin-top: 12px; font-size: 11px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2.5px; flex: none; }
+  .legend b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .chart .empty { padding: 34px 0; text-align: center; color: var(--muted); font-size: 12px; }
+  th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.num { color: #111827; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+  .tabs button {
+    background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 18px;
+    font: inherit; color: var(--muted); cursor: pointer; margin-bottom: -1px;
+  }
+  .tabs button:hover { color: var(--text); }
+  .tabs button.active { color: var(--brand); border-bottom-color: var(--brand); font-weight: 600; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+  .panel h2 { font-size: 15px; margin: 0 0 4px; font-weight: 650; }
+  .panel .hint { color: var(--muted); font-size: 12px; margin: 0 0 16px; }
+  .hidden { display: none !important; }
+  .grid2 { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 22px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 12px 0 5px; }
+  input[type=text], input[type=password], input[type=number] {
+    width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px;
+    font: inherit; background: #fff; color: var(--text); outline: none;
+  }
+  input[type=number] { font-variant-numeric: tabular-nums; }
+  input:focus { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+  button.btn {
+    background: var(--brand); color: #fff; border: 1px solid var(--brand); border-radius: 8px;
+    padding: 9px 16px; font: inherit; cursor: pointer; font-weight: 550;
+  }
+  button.btn:hover { filter: brightness(.93); }
+  button.btn:disabled { opacity: .55; cursor: not-allowed; }
+  button.btn.ghost { background: #fff; color: var(--text); border-color: var(--line); }
+  button.btn.ok { background: var(--ok); border-color: var(--ok); }
+  button.btn.bad { background: #fff; color: var(--bad); border-color: #fecaca; }
+  button.btn.sm { padding: 5px 11px; font-size: 12px; border-radius: 6px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  /* 发 Key 的结果框：青蓝（#0891b2 那一档），和页面主蓝区分开，一眼知道这是「刚生成的东西」 */
+  .keybox {
+    margin-top: 14px; padding: 14px; background: #ecfeff; border: 1px solid #a5f3fc;
+    border-radius: 10px; word-break: break-all;
+  }
+  .keybox .k { font-family: ui-monospace, Consolas, monospace; font-size: 14px; font-weight: 600; color: #0e7490; }
+  .keybox .tip { font-size: 12px; color: #155e75; margin-top: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 550; font-size: 12px; background: #fafbfc; }
+  tbody tr:hover { background: #fafbfc; }
+  .scroll { overflow-x: auto; }
+  /* 徽章沿用图表那套 Tailwind 600 档：绿=正常、琥珀=待办、石板灰=停用（停用不是错误，不用红） */
+  .badge { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: 11px; font-weight: 600; }
+  .badge.active { background: #ecfdf5; color: #047857; }
+  .badge.pending { background: #fffbeb; color: #b45309; }
+  .badge.disabled { background: #f1f5f9; color: #475569; }
+  .muted { color: var(--muted); }
+  .empty { padding: 26px; text-align: center; color: var(--muted); font-size: 13px; }
+  .req { border: 1px solid var(--line); border-radius: 10px; padding: 13px 15px; margin-bottom: 10px; }
+  .req .top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .req .name { font-weight: 650; }
+  .req .meta { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+  .req .acts { margin-left: auto; display: flex; gap: 7px; }
+  .detail { margin-top: 18px; border-top: 1px dashed var(--line); padding-top: 16px; }
+  .detail h3 { font-size: 13px; margin: 16px 0 8px; }
+  .tokenbar { background: #fff; border: 1px solid #fecaca; border-radius: 10px; padding: 14px 16px; margin-bottom: 16px; }
+  #toast {
+    position: fixed; right: 22px; bottom: 22px; z-index: 99; display: flex; flex-direction: column; gap: 8px;
+  }
+  .toast {
+    background: #1f2937; color: #fff; padding: 11px 16px; border-radius: 9px; font-size: 13px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.18); max-width: 380px;
+  }
+  .toast.ok { background: var(--ok); }
+  .toast.bad { background: var(--bad); }
+  .switch { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; cursor: pointer; }
+  /* 改额度上限的小弹窗 */
+  .modal {
+    position: fixed; inset: 0; z-index: 120; padding: 20px;
+    background: rgba(15,23,42,.38); display: flex; align-items: center; justify-content: center;
+  }
+  .modal-card {
+    background: #fff; border-radius: 14px; padding: 22px 24px; width: min(470px, 100%);
+    box-shadow: 0 20px 60px rgba(15,23,42,.22);
+  }
+  .modal-card h3 { margin: 0 0 4px; font-size: 15px; font-weight: 650; }
+  .modal-card .hint { margin: 0 0 4px; }
+  .modal-card .sub b { color: var(--text); font-weight: 600; }
+  .modal-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+  /* 上限这一格可点，点开弹窗改 */
+  .limit-cell { display: inline-flex; align-items: center; gap: 6px; }
+  .limit-cell button {
+    background: none; border: 0; padding: 0; font: inherit; font-size: 11.5px;
+    color: var(--brand); cursor: pointer; text-decoration: underline; text-underline-offset: 2px;
+  }
+  .limit-cell .tag {
+    font-size: 10.5px; color: var(--muted); background: #f1f5f9;
+    border-radius: 4px; padding: 1px 5px; flex: none;
+  }
+  /* 额度这一格内容比别的列宽，不给 min-width 会被压到和隔壁列重叠 */
+  th.limit-th, td.limit-td { min-width: 128px; }
+  @media (max-width: 900px) {
+    .grid2 { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>实验室 AI 网关 · 管理面板</h1>
+      <div class="sub">发 Key · 审批 · 用量 · 停用恢复　|　只在本机使用，别把地址发给别人</div>
+    </div>
+    <div class="spacer"></div>
+    <span class="sub"><i class="dot" id="conn"></i><span id="connText">连接中…</span></span>
+    <label class="switch"><input type="checkbox" id="autoRefresh" checked> 每 15 秒自动刷新</label>
+    <button class="btn ghost sm" onclick="loadAll()">立即刷新</button>
+  </header>
+
+  <div class="tokenbar hidden" id="tokenBar">
+    <div style="margin-bottom:8px">需要管理员令牌才能操作。它在 <code>winhost/config.json</code> 的 <code>admin_token</code> 里，双击 <code>admin.bat</code> 打开会自动带上。</div>
+    <div class="row">
+      <input type="password" id="tokenInput" placeholder="粘贴 admin_token" style="max-width:420px">
+      <button class="btn sm" onclick="saveToken()">保存</button>
+    </div>
+  </div>
+
+  <section class="today" id="todayBox">
+    <div class="today-head">
+      <div><h2>今日每人花费</h2><div class="cap">正在读取…</div></div>
+    </div>
+    <div class="empty">正在读取今日用量…</div>
+  </section>
+
+  <section class="today" id="monthBox">
+    <div class="today-head">
+      <div><h2>本月每人花费</h2><div class="cap">正在读取…</div></div>
+    </div>
+    <div class="empty">正在读取本月用量…</div>
+  </section>
+
+  <nav class="tabs">
+    <button class="active" data-tab="usage" onclick="switchTab('usage')">① 用量监控</button>
+    <button data-tab="keys" onclick="switchTab('keys')">② 发 Key &amp; 审批</button>
+    <button data-tab="members" onclick="switchTab('members')">③ 成员管理</button>
+  </nav>
+
+  <!-- ① 用量 -->
+  <section class="panel" id="tab-usage">
+    <h2>全员用量</h2>
+    <p class="hint" id="usageHint">今日 / 本月按<b>北京时间</b>统计，token = prompt + completion。费用按 DeepSeek 官方价估算：区分缓存命中（便宜 50 倍）和高峰/空闲时段（差一倍）。</p>
+    <div class="charts" id="usageCharts"></div>
+    <div class="recon" id="reconBox"></div>
+    <div class="scroll"><table id="usageTable"></table></div>
+    <div class="detail hidden" id="detailBox"></div>
+  </section>
+
+  <!-- ② 发 Key & 审批 -->
+  <section class="panel hidden" id="tab-keys">
+    <div class="grid2">
+      <div>
+        <h2>给同学发一把 Key</h2>
+        <p class="hint">新建成员并签发 Key。姓名、邮箱、IP 都用同学发来的那三样填。此时账号还是「待审批」，同学装好插件、粘贴 Key 报到后，你在右边点「通过」才真正生效。</p>
+        <label>姓名</label>
+        <input type="text" id="fName" placeholder="张三">
+        <label>邮箱 / 标识（组里唯一，用来认人）</label>
+        <input type="text" id="fEmail" placeholder="zhangsan@lab.local">
+        <label>允许使用的 IP</label>
+        <input type="text" id="fIp" value="*" placeholder="*">
+        <div class="sub" style="margin-top:5px">填 <code>*</code> 表示不绑定机器，最省事；要绑死就把同学发来的那个 IP <b>原样粘进来</b>，如 <code>10.16.35.100</code>，不用加斜杠也不用换算。要整段放行才写网段，如 <code>10.16.35.0/24</code>。</div>
+        <label>备注（可选）</label>
+        <input type="text" id="fLabel" placeholder="张三的工位机">
+        <div class="row" style="margin-top:18px">
+          <button class="btn" id="btnCreate" onclick="createKey()">生成 Key</button>
+        </div>
+        <div class="keybox hidden" id="keyResult">
+          <div class="sub" style="color:#0e7490">把这把 Key 私聊发给本人（只显示这一次）</div>
+          <div class="k" id="keyText"></div>
+          <div class="row" style="margin-top:10px">
+            <button class="btn ghost sm" onclick="copyKey()">复制 Key</button>
+          </div>
+          <div class="tip" id="keyTip"></div>
+        </div>
+      </div>
+      <div>
+        <h2>自助申请 <span class="badge pending" id="applyCount">0</span></h2>
+        <p class="hint">同学双击安装脚本、填了姓名和邮箱就会出现在这里。<b>点「通过」会自动建账号、发 Key</b>，他那边几秒后自己就装好了 —— 不用你手动发 Key。</p>
+        <div id="applyList"></div>
+
+        <h2 style="margin-top:24px">待审批 <span class="badge pending" id="pendingCount">0</span></h2>
+        <p class="hint">老流程：你已经手动发了 Key、同学装好报到的，会出现在这里。</p>
+        <div id="pendingList"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ③ 成员 -->
+  <section class="panel hidden" id="tab-members">
+    <h2>成员管理</h2>
+    <p class="hint">停用只关账号、保留 Key，恢复后立即可用；吊销 Key 是不可逆的，得重新签发。每人每月的额度按 <b>花费金额</b> 算（不是条数），点「改」就能调，保存后立刻生效，不用重启网关。</p>
+    <div class="scroll"><table id="memberTable"></table></div>
+
+    <h2 style="margin-top:32px">学生查询门户 <span class="badge" id="portalCount">0</span></h2>
+    <p class="hint" style="margin-bottom:8px">
+      同学用<b>登记时的邮箱</b>在这个地址上自己设一个密码，就能查本月花了多少、还剩多少、
+      额度什么时候重置 —— 只能看自己的，改不了任何东西。
+    </p>
+    <div class="row" style="margin-bottom:8px">
+      <code id="portalUrl">…/my</code>
+      <button class="btn ghost sm" onclick="copyPortalUrl()">复制链接</button>
+    </div>
+    <p class="hint" style="margin-bottom:14px">
+      忘了密码在这里点「重置」，他重新注册一次即可，<b>不影响他继续用 DSH</b>。
+    </p>
+    <div id="portalList"><div class="empty">正在读取…</div></div>
+  </section>
+</div>
+<div id="toast"></div>
+
+<!-- 改某个人额度上限 -->
+<div class="modal hidden" id="limitModal">
+  <div class="modal-card">
+    <h3>每月额度 · <span id="limitWho"></span></h3>
+    <p class="hint">留空表示不单独限制。改完立刻生效，对方不用重新登录。</p>
+    <label>每月最多花多少钱（元）</label>
+    <input type="number" id="limitMonthly" min="0" step="10" placeholder="留空 = 跟随默认">
+    <div class="sub">留空用全组默认 <b id="limitDefault">—</b>；填 <code>0</code> 表示不限。
+      按各模型单价估算，和页面上显示的「¥」是同一套口径。月初自动清零。</div>
+    <label>每月最多多少 tokens（可选）</label>
+    <input type="number" id="limitTokens" min="0" step="1000" placeholder="留空 = 不限">
+    <div class="sub">只给个人加一道保险；全组本月总上限照样生效。</div>
+    <div class="modal-acts">
+      <button class="btn ghost" onclick="closeLimit()">取消</button>
+      <button class="btn" onclick="saveLimit()">保存</button>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+const S = { token: '', data: null, tab: 'usage', detailEmail: '' };
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function num(n) { return Number(n || 0).toLocaleString('zh-CN'); }
+function money(n) { return '¥' + Number(n || 0).toFixed(2); }
+function money3(n) {
+  const v = Number(n || 0);
+  // 只有真的很小（不到一毛）才多给一位小数，否则 ¥0.900 这种看着别扭
+  return '¥' + (v > 0 && v < 0.1 ? v.toFixed(3) : v.toFixed(2));
+}
+function shortNum(n) {
+  const v = Number(n || 0);
+  if (v >= 1e6) return (v / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+  if (v >= 1e3) return (v / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
+  return String(v);
+}
+/** 占比文案：有量但不到 1% 时显示「<1%」，避免出现一堆 0%。 */
+function pct(part, whole) {
+  if (!whole) return '0%';
+  const v = part / whole * 100;
+  if (v > 0 && v < 1) return '&lt;1%';
+  return v.toFixed(0) + '%';
+}
+/** 悬停提示用的精确占比，不取整。 */
+function pctText(part, whole) {
+  if (!whole) return '0%';
+  const v = part / whole * 100;
+  return (v < 0.1 ? v.toFixed(2) : v.toFixed(1)) + '%';
+}
+/* 图表配色：取自 artificialanalysis.ai 的模型品牌色（azure / green / violet / orange /
+   teal / pink / lime / clay / royal / vermilion）—— 都是中明度、中饱和度的「实体色」，
+   不是霓虹也不是粉彩。排序让前几位冷暖交替，堆在一根条里相邻两块不会糊。
+   超过 10 人用混白/混黑分出浅档深档。 */
+const PALETTE = ['#0089f4', '#34a853', '#7f4bf3', '#ff7018', '#1b818e',
+                 '#eb3568', '#76b900', '#cc785c', '#2243e6', '#f32e02'];
+
+function mixHex(hex, target, amount) {
+  const parts = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [r1, g1, b1] = parts(hex);
+  const [r2, g2, b2] = parts(target);
+  const mix = (a, b) => Math.round(a + (b - a) * amount).toString(16).padStart(2, '0');
+  return '#' + mix(r1, r2) + mix(g1, g2) + mix(b1, b2);
+}
+
+function colorFor(id, ids) {
+  const i = Math.max(0, ids.indexOf(id));
+  const base = PALETTE[i % PALETTE.length];
+  const round = Math.floor(i / PALETTE.length);
+  if (round === 0) return base;
+  if (round === 1) return mixHex(base, '#ffffff', 0.42);   // 第 11~20 人：浅一档
+  return mixHex(base, '#0f172a', Math.min(0.5, 0.24 + (round - 2) * 0.12)); // 再往后：深一档
+}
+
+/** 把刻度间隔抬到 1/2/2.5/5×10^n，刻度值才是整数（0 / 50k / 100k …）。 */
+function niceStep(v) {
+  const exp = Math.pow(10, Math.floor(Math.log10(Math.max(1, v))));
+  const f = v / exp;
+  const nice = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10;
+  return nice * exp;
+}
+
+/** 刻度专用：1.25M 不能四舍五入成 1.3M，否则和网格线对不上。 */
+function tickNum(v) {
+  const trim = (n) => String(Number(n.toFixed(2)));
+  if (v >= 1e6) return trim(v / 1e6) + 'M';
+  if (v >= 1e3) return trim(v / 1e3) + 'k';
+  return String(Math.round(v));
+}
+function ts(s) { return s ? String(s).slice(0, 19).replace('T', ' ') : '—'; }
+function badge(st) {
+  const m = { active: ['正常', 'active'], pending: ['待审批', 'pending'], disabled: ['已停用', 'disabled'] };
+  const [txt, cls] = m[st] || [st || '未知', 'disabled'];
+  return '<span class="badge ' + cls + '">' + esc(txt) + '</span>';
+}
+function toast(msg, kind) {
+  const d = document.createElement('div');
+  d.className = 'toast ' + (kind || '');
+  d.textContent = msg;
+  document.getElementById('toast').appendChild(d);
+  setTimeout(() => d.remove(), 4000);
+}
+function setConn(ok, text) {
+  document.getElementById('conn').className = 'dot ' + (ok ? 'on' : 'off');
+  document.getElementById('connText').textContent = text;
+}
+
+function initToken() {
+  const p = new URLSearchParams(location.search);
+  const fromUrl = p.get('token');
+  const tab = p.get('tab');
+  if (['keys', 'usage', 'members'].includes(tab)) S.tab = tab;
+  S.token = fromUrl || sessionStorage.getItem('labai_admin_token') || '';
+  if (fromUrl) {
+    sessionStorage.setItem('labai_admin_token', fromUrl);
+    history.replaceState(null, '', location.pathname);
+  }
+  document.getElementById('tokenBar').classList.toggle('hidden', !!S.token);
+  if (!S.token) setConn(false, '未填写令牌');
+}
+function saveToken() {
+  const v = document.getElementById('tokenInput').value.trim();
+  if (!v) return toast('请先粘贴 admin_token', 'bad');
+  S.token = v;
+  sessionStorage.setItem('labai_admin_token', v);
+  document.getElementById('tokenBar').classList.add('hidden');
+  loadAll();
+}
+
+async function api(path, method, body) {
+  const headers = { 'X-Admin-Token': S.token, 'Accept': 'application/json' };
+  if (body) headers['Content-Type'] = 'application/json';
+  const r = await fetch(path, {
+    method: method || 'GET', headers,
+    body: body ? JSON.stringify(body) : undefined,
+    cache: 'no-store',
+  });
+  let d = {};
+  try { d = await r.json(); } catch { /* 空响应 */ }
+  if (r.status === 401) {
+    document.getElementById('tokenBar').classList.remove('hidden');
+    setConn(false, '令牌无效');
+    throw new Error('管理员令牌无效，请重新粘贴');
+  }
+  if (!r.ok) throw new Error(d.detail || d.error?.message || ('HTTP ' + r.status));
+  return d;
+}
+
+function switchTab(t) {
+  S.tab = t;
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+  ['keys', 'usage', 'members'].forEach(x =>
+    document.getElementById('tab-' + x).classList.toggle('hidden', x !== t));
+}
+
+/**
+ * 一根「每人花费」条：所有人花在同一根条里，按占比分色段，名字和金额标在各自色段上方。
+ * 今日 / 本月共用这一份渲染，只有数据源和文案不同。
+ *
+ * @param {string} boxId   容器 id（todayBox / monthBox）
+ * @param {Array}  members 接口返回的成员列表
+ * @param {'today'|'month'} scope 取 members[scope] 里的 cost / tokens / calls
+ * @param {object} text    {title, cap, totalLabel, empty, idleTail}
+ */
+function renderSpendBar(boxId, members, scope, text) {
+  const box = document.getElementById(boxId);
+  if (!box) return;
+  const ids = members.map(m => m.id);
+  const rows = members
+    .map(m => {
+      const s = m[scope] || {};
+      return {
+        id: m.id, name: m.name,
+        cost: Number(s.cost || 0),
+        tokens: Number(s.total_tokens || 0),
+        calls: Number(s.calls || 0),
+      };
+    })
+    .filter(x => x.cost > 0 || x.tokens > 0)
+    .sort((a, b) => (b.cost - a.cost) || (b.tokens - a.tokens));
+  // 万一 config.json 里没配 pricing，cost 全是 0，就退回按 tokens 分，别显示一排 ¥0.00
+  const byCost = rows.some(x => x.cost > 0);
+  const valueOf = (x) => (byCost ? x.cost : x.tokens);
+  const total = rows.reduce((a, x) => a + valueOf(x), 0);
+  const activeCount = members.filter(m => m.status === 'active').length;
+  const idle = Math.max(0, activeCount - rows.length);
+
+  let segs = '';
+  let labels = '';
+  if (total > 0) {
+    rows.forEach(x => {
+      const color = colorFor(x.id, ids);
+      // flex-grow 按数值分，min-width:2px 保证再小的份额也看得见一条线
+      segs += '<i style="flex:' + valueOf(x).toFixed(6) + ' 1 0;background:' + color + '"' +
+        ' title="' + esc(x.name) + '：' + (byCost ? money3(x.cost) : num(x.tokens) + ' tokens') +
+        '（' + pctText(valueOf(x), total) + '）· ' + num(x.calls) + ' 次调用"></i>';
+      labels += '<span class="tlabel"><i style="background:' + color + '"></i>' + esc(x.name) +
+        ' <b>' + (byCost ? money3(x.cost) : shortNum(x.tokens)) + '</b></span>';
+    });
+  }
+
+  box.innerHTML =
+    '<div class="today-head">' +
+      '<div><h2>' + esc(text.title) + '</h2><div class="cap">' + esc(text.cap) + '</div></div>' +
+      '<div class="today-total"><span>' + (byCost ? text.totalLabel : 'tokens') + '</span><b>' +
+        (byCost ? money(total) : shortNum(total)) + '</b></div>' +
+    '</div>' +
+    (total > 0
+      ? '<div class="today-bar"><div class="tlabels">' + labels + '</div>' +
+        '<div class="tbar">' + segs + '</div></div>'
+      : '<div class="empty">' + esc(text.empty) + '</div>') +
+    (idle > 0 ? '<div class="today-foot">另有 ' + idle + ' 位成员' + esc(text.idleTail) + '</div>' : '');
+
+  layoutSpendLabels();
+}
+
+/** 今日 / 本月两条一起渲染。 */
+function renderSpend(members, daily) {
+  const date = daily && daily.length ? daily[daily.length - 1].date : '';
+  renderSpendBar('todayBox', members, 'today', {
+    title: '今日每人花费',
+    cap: (date || '今天') + '　·　所有人花在同一根条里，宽度就是占比，鼠标停在色块上看明细',
+    totalLabel: '今日合计',
+    empty: '今天还没有人调用。等同学发第一条消息，这里就会出现。',
+    idleTail: '今天还没用。',
+  });
+  renderSpendBar('monthBox', members, 'month', {
+    title: '本月每人花费',
+    cap: '本月 1 号到现在　·　同样一根条，宽度就是这个月谁花得多',
+    totalLabel: '本月合计',
+    empty: '本月还没有调用。',
+    idleTail: '本月还没用。',
+  });
+}
+
+/**
+ * 把名字摆到各自色段上方：量真实像素宽度，放不下就换下一行（最多 3 行）。
+ * 纯 CSS 做不到 —— 份额小的段只有几像素宽，名字一定会叠在一起。
+ */
+function layoutSpendLabels() {
+  if (typeof document.querySelectorAll !== 'function') return;
+  document.querySelectorAll('.today-bar').forEach(layoutOneBar);
+}
+
+function layoutOneBar(bar) {
+  if (!bar || typeof bar.querySelector !== 'function') return;
+  const labels = bar.querySelector('.tlabels');
+  const track = bar.querySelector('.tbar');
+  if (!labels || !track || !labels.children.length) return;
+  const trackRect = track.getBoundingClientRect();
+  const W = trackRect.width;
+  if (!W) return;   // 页面还没布局，下次渲染再来
+
+  const segs = [...track.children];
+  const nodes = [...labels.children];
+  const H = 17, GAP = 9, MAX_ROWS = 3;
+  const rowEnd = [];
+
+  nodes.forEach((n, i) => {
+    const seg = segs[i];
+    if (!seg) { n.style.display = 'none'; return; }
+    const r = seg.getBoundingClientRect();
+    const w = n.offsetWidth;
+    const center = r.left - trackRect.left + r.width / 2;
+    const left = Math.min(Math.max(center - w / 2, 0), Math.max(0, W - w));
+    let row = 0;
+    while (row < rowEnd.length && left < rowEnd[row] + GAP) row += 1;
+    if (row >= MAX_ROWS) { n.style.display = 'none'; return; }  // 塞不下就靠 tooltip
+    if (row === rowEnd.length) rowEnd.push(0);
+    rowEnd[row] = left + w;
+    n.style.top = (row * H) + 'px';
+    n.style.left = left.toFixed(1) + 'px';
+  });
+
+  bar.style.paddingTop = (Math.max(1, rowEnd.length) * H + 5) + 'px';
+}
+
+function renderApplications(apps) {
+  const pending = (apps || []).filter(a => a.status === 'pending');
+  const badge = document.getElementById('applyCount');
+  if (badge) badge.textContent = pending.length;
+  const box = document.getElementById('applyList');
+  if (!box) return;
+  if (!pending.length) {
+    box.innerHTML = '<div class="empty">没有待处理的申请。<br>同学双击安装脚本、填完姓名邮箱就会出现在这里。</div>';
+    return;
+  }
+  box.innerHTML = pending.map(a => {
+    const code = esc(a.code);
+    return '<div class="req">' +
+      '<div class="top"><span class="name">' + esc(a.name) + '</span>' +
+        '<span class="muted">' + esc(a.email) + '</span>' +
+        '<span class="badge pending">' + code + '</span>' +
+        '<span class="acts">' +
+          '<button class="btn ok sm" onclick="approveApply(\'' + code + '\')">通过</button>' +
+          '<button class="btn bad sm" onclick="rejectApply(\'' + code + '\')">拒绝</button>' +
+        '</span></div>' +
+      '<div class="meta">提交 ' + esc(ts(a.created_at)) +
+        '　·　IP ' + esc(a.ip || '未知') +
+        (a.device ? '　·　' + esc(a.device) : '') + '</div>' +
+      '</div>';
+  }).join('');
+}
+
+async function loadApplications() {
+  if (!S.token) return;
+  try {
+    const d = await api('/gw/api/admin/applications');
+    renderApplications(d.applications || []);
+  } catch (err) {
+    // 拉不到就静默——别因为这块把整页的 toast 刷爆
+  }
+}
+
+async function approveApply(code) {
+  try {
+    const r = await api('/gw/api/admin/applications/' + encodeURIComponent(code) + '/approve', 'POST', {});
+    toast(r.already ? '这条早就批过了' : (r.note || '已通过'), 'ok');
+    await loadApplications();
+    loadAll();
+  } catch (err) { toast(err.message, 'bad'); }
+}
+
+/* ---------------- 学生查询门户 ---------------- */
+/* 时间统一按北京时间显示：库里存的是 UTC，直接 slice 会差 8 小时 */
+function tsCN(s) {
+  if (!s) return '—';
+  try {
+    return new Date(s).toLocaleString('zh-CN', {
+      timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hour12: false,
+    });
+  } catch (e) { return String(s).slice(0, 16).replace('T', ' '); }
+}
+
+async function loadPortal() {
+  if (!S.token) return;
+  try {
+    renderPortal(await api('/gw/api/admin/portal'));
+  } catch (err) {
+    // 静默：这块挂了不该影响整页
+  }
+}
+
+function renderPortal(d) {
+  const accs = d.accounts || [];
+  S.portal = accs;
+  /* 优先用服务端算出来的局域网地址：管理员本机是 127.0.0.1，发给同学打不开 */
+  const url = d.portal_url || (location.origin + '/my');
+  document.getElementById('portalCount').textContent =
+    accs.length + ' / ' + (d.active_count || 0) + ' 已注册';
+  document.getElementById('portalUrl').textContent = url;
+
+  let h = '';
+  if (!accs.length) {
+    h = '<div class="empty">还没有人注册。把 <code>' + esc(url) + '</code> 发到群里，' +
+      '同学自己就能开。</div>';
+  } else {
+    h = '<div class="scroll"><table><thead><tr>' +
+      '<th>姓名</th><th>邮箱</th><th>注册时间</th><th>最后登录</th><th>注册 IP</th><th></th>' +
+      '</tr></thead><tbody>';
+    accs.forEach((a, i) => {
+      const off = a.status && a.status !== 'active';
+      h += '<tr>' +
+        '<td>' + esc(a.name || '（成员已删）') + (off ? ' <span class="badge disabled">已停用</span>' : '') + '</td>' +
+        '<td class="mono">' + esc(a.email) + '</td>' +
+        '<td class="muted">' + tsCN(a.created_at) + '</td>' +
+        '<td class="muted">' + tsCN(a.last_login_at) + '</td>' +
+        '<td class="mono muted">' + esc(a.reg_ip || '—') + '</td>' +
+        /* 用下标传参，别把邮箱拼进 onclick —— 邮箱里的引号会把 JS 字符串截断 */
+        '<td><button class="btn ghost sm" onclick="resetPortalAt(' + i + ')">重置密码</button></td>' +
+        '</tr>';
+    });
+    h += '</tbody></table></div>';
+  }
+  const miss = d.unregistered || [];
+  if (miss.length) {
+    h += '<div class="sub" style="margin-top:10px">还没注册（' + miss.length + ' 人）：' +
+      miss.map(m => esc(m.name)).join('、') + '</div>';
+  }
+  document.getElementById('portalList').innerHTML = h;
+}
+
+function copyPortalUrl() {
+  const url = document.getElementById('portalUrl').textContent;
+  if (!url || url.indexOf('…') === 0) return toast('还没拿到地址，刷新一下', 'bad');
+  /* 非 https 的局域网地址拿不到 navigator.clipboard，得退回到 execCommand */
+  const done = () => toast('已复制：' + url, 'ok');
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(url).then(done).catch(() => fallbackCopy(url, done));
+  } else {
+    fallbackCopy(url, done);
+  }
+}
+function fallbackCopy(text, done) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand('copy'); done(); }
+  catch (e) { toast('复制失败，手动选中吧：' + text, 'bad'); }
+  ta.remove();
+}
+
+async function resetPortalAt(i) {  const a = (S.portal || [])[i];
+  if (!a) return;
+  if (!confirm('清掉 ' + a.email + ' 的门户密码？\n他需要用同一个邮箱重新注册一次。DSH 不受影响。')) return;
+  try {
+    const r = await api('/gw/api/admin/portal/reset', 'POST', { email: a.email });
+    toast(r.note || '已重置', 'ok');
+    loadPortal();
+  } catch (err) { toast(err.message, 'bad'); }
+}
+
+async function rejectApply(code) {
+  const why = prompt('拒绝原因（会显示给申请人，可留空）');
+  if (why === null) return;
+  try {
+    await api('/gw/api/admin/applications/' + encodeURIComponent(code) + '/reject?reason=' +
+      encodeURIComponent(why), 'POST', {});
+    toast('已拒绝', 'ok');
+    loadApplications();
+  } catch (err) { toast(err.message, 'bad'); }
+}
+
+function renderPending(members) {
+  const list = members.filter(m => m.status === 'pending')
+    .sort((a, b) => (b.requested_at || '').localeCompare(a.requested_at || ''));
+  document.getElementById('pendingCount').textContent = list.length;
+  const box = document.getElementById('pendingList');
+  if (!list.length) {
+    box.innerHTML = '<div class="empty">暂时没有待审批的人。<br>同学装好插件、粘贴 Key 之后会自动出现在这里。</div>';
+    return;
+  }
+  box.innerHTML = list.map(m => {
+    const reported = !!m.requested_at;
+    const meta = reported
+      ? '报到时间 ' + esc(ts(m.requested_at)) + '　·　来源 IP ' + esc(m.requested_ip || '未知') +
+        (m.requested_device ? '　·　' + esc(m.requested_device) : '')
+      : '还没装插件 / 还没粘贴 Key，暂时只能先给他发 Key';
+    return '<div class="req">' +
+      '<div class="top"><span class="name">' + esc(m.name) + '</span>' +
+        '<span class="muted">' + esc(m.email) + '</span>' +
+        (reported ? '<span class="badge active">已报到</span>' : '<span class="badge pending">未报到</span>') +
+        '<span class="acts">' +
+          '<button class="btn ok sm" onclick="approve(\'' + esc(m.email) + '\')">通过</button>' +
+          '<button class="btn bad sm" onclick="reject(\'' + esc(m.email) + '\')">拒绝</button>' +
+        '</span></div>' +
+      '<div class="meta">' + meta + '</div>' +
+      '<div class="meta">Key：' + (m.key_prefix ? '<code>' + esc(m.key_prefix) + '</code>' :
+        '<span class="muted">还没签发</span>　<button class="btn ghost sm" onclick="prefill(\'' + esc(m.email) + '\')">去发 Key</button>') +
+      '</div></div>';
+  }).join('');
+}
+
+function renderReconcile(summary) {
+  const box = document.getElementById('reconBox');
+  if (!box || !summary) return;
+  const rec = summary.reconcile || {};
+  const peak = summary.peak_now;
+  const peakTag = peak === undefined ? '' :
+    '<span class="tag" style="' + (peak
+      ? 'background:#fff7ed;color:#c2410c'
+      : 'background:#ecfdf5;color:#047857') + '">' +
+      (peak ? '高峰时段 · 全价' : '空闲时段 · 5 折') + '</span>';
+
+  let body;
+  if (!rec.ready) {
+    body = '<span class="muted">' + esc(rec.note || '还没攒够余额快照。') + '</span>';
+  } else {
+    const diff = rec.diff;
+    const ok = Math.abs(diff) <= 0.02;
+    body =
+      '<span>账户实扣 <b>¥' + money3(rec.account_spent) + '</b></span>' +
+      '<span>网关记账 <b>¥' + money3(rec.gateway_spent) + '</b></span>' +
+      '<span>差额 <b style="color:' + (ok ? '#047857' : '#be123c') + '">' +
+        (diff >= 0 ? '+' : '') + money3(diff) + '</b></span>';
+  }
+
+  box.innerHTML =
+    '<div class="recon-row">' +
+      '<span class="recon-title">账户对账</span>' +
+      (rec.balance !== null && rec.balance !== undefined
+        ? '<span>余额 <b>¥' + money3(rec.balance) + '</b>' +
+          '<span class="muted">（' + esc(ts(rec.checked_at)) + ' 查）</span></span>'
+        : '<span class="muted">余额还没查过</span>') +
+      body +
+      peakTag +
+      '<button class="btn ghost sm" onclick="refreshBalance(this)">刷新余额</button>' +
+    '</div>' +
+    (rec.ready && Math.abs(rec.diff) > 0.02
+      ? '<div class="recon-note">' + esc(rec.note) + '</div>' : '');
+}
+
+async function refreshBalance(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = '查询中…'; }
+  try {
+    const r = await api('/gw/api/admin/balance/refresh', 'POST', {});
+    toast('余额 ¥' + money3(r.balance) + '（余额更新有延迟，差值是正常的）', 'ok');
+    loadAll();
+  } catch (err) {
+    toast(err.message, 'bad');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '刷新余额'; }
+  }
+}
+
+function renderUsage(members, daily, summary) {
+  renderCharts(daily || [], members, summary);
+  const t = document.getElementById('usageTable');
+  if (!members.length) { t.innerHTML = '<tr><td class="empty">还没有成员</td></tr>'; return; }
+  t.innerHTML = '<thead><tr><th>姓名</th><th>状态</th><th class="num">今日调用</th><th class="num">今日 tokens</th>' +
+    '<th class="num">本月调用</th><th class="num">本月 tokens</th><th class="num">本月费用</th>' +
+    '<th class="num">累计 tokens</th><th>最近使用</th><th></th></tr></thead><tbody>' +
+    members.map(m => '<tr><td><b>' + esc(m.name) + '</b><div class="sub">' + esc(m.email) + '</div></td>' +
+      '<td>' + badge(m.status) + '</td>' +
+      '<td class="num">' + num(m.today.calls) + '</td><td class="num">' + num(m.today.total_tokens) + '</td>' +
+      '<td class="num">' + num(m.month.calls) + '</td><td class="num">' + num(m.month.total_tokens) + '</td>' +
+      '<td class="num">' + money3(m.month.cost) + '</td>' +
+      '<td class="num">' + num(m.total.total_tokens) + '</td><td class="muted">' + ts(m.last_used_at) + '</td>' +
+      '<td><button class="btn ghost sm" onclick="showDetail(\'' + esc(m.email) + '\')">明细</button></td></tr>').join('') +
+    '</tbody>';
+}
+
+/** 两张图：最近 14 天按成员堆叠的每日 tokens；本月成员占比环形图。纯 SVG，无外部依赖。 */
+function renderCharts(daily, members, summary) {
+  const box = document.getElementById('usageCharts');
+  if (!box) return;
+  const ids = members.map(m => m.id);
+
+  // ① 每日堆叠柱
+  const W = 660, H = 214, padL = 46, padR = 10, padT = 20, padB = 26;
+  const innerW = W - padL - padR;
+  const innerH = H - padT - padB;
+  const baseY = padT + innerH;
+  // 先按 4 格估步长，再让顶格贴着数据往上取整 —— 不然 286k 的数据会被画到 500k 的轴上，空掉一半高度
+  const dataMax = Math.max(1, ...daily.map(d => d.tokens));
+  const stepY = niceStep(dataMax / 4.2);
+  const ticks = Math.max(1, Math.ceil(dataMax / stepY));
+  const max = stepY * ticks;
+  const step = innerW / Math.max(1, daily.length);
+  const bw = Math.min(22, step * 0.5);
+
+  // 网格线 + 左侧刻度
+  let grid = '';
+  for (let k = 0; k <= ticks; k += 1) {
+    const v = stepY * k;
+    const y = baseY - (v / max) * innerH;
+    grid += '<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) +
+      '" stroke="' + (k === 0 ? '#e5e7eb' : '#f1f2f4') + '" stroke-width="1"' +
+      (k === 0 ? '' : ' stroke-dasharray="3 3"') + '/>' +
+      '<text x="' + (padL - 8) + '" y="' + (y + 3).toFixed(1) +
+      '" text-anchor="end" font-size="9" fill="#9ca3af">' + (v ? tickNum(v) : '0') + '</text>';
+  }
+
+  let bars = '';
+  daily.forEach((d, i) => {
+    const x = padL + step * i + (step - bw) / 2;
+    let y = baseY;
+    d.members.forEach(m => {
+      if (m.tokens <= 0) return;
+      // 用量极小的成员按比例算出来不足 1px，抬到 1px，否则整块看不见
+      const h = Math.max(1, (m.tokens / max) * innerH);
+      y -= h;
+      bars += '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1) +
+        '" height="' + h.toFixed(1) + '" fill="' + colorFor(m.id, ids) + '" rx="1.5"' +
+        (h >= 4 ? ' stroke="#ffffff" stroke-width="1"' : '') + '>' +
+        '<title>' + esc(d.date) + ' · ' + esc(m.name) + '：' + num(m.tokens) + ' tokens · ' +
+        money3(m.cost) + '</title></rect>';
+    });
+    if (d.tokens > 0) {
+      bars += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (y - 5).toFixed(1) +
+        '" text-anchor="middle" font-size="9" fill="#7c8899">' + shortNum(d.tokens) + '</text>';
+    }
+    bars += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (H - 8) +
+      '" text-anchor="middle" font-size="9.5" fill="#9ca3af">' + d.date.slice(5) + '</text>';
+  });
+
+  const legend = members.map(m => {
+    const sum = daily.reduce((a, d) => {
+      const hit = d.members.find(x => x.id === m.id);
+      return a + (hit ? hit.tokens : 0);
+    }, 0);
+    return '<span><i style="background:' + colorFor(m.id, ids) + '"></i>' + esc(m.name) +
+      ' <b>' + shortNum(sum) + '</b></span>';
+  }).join('');
+
+  // ② 本月费用占比环形图（按人民币分，不按 tokens —— 不同模型单价差好几倍，
+  //    按 tokens 分会把用 pro 的人算少、用 flash 的人算多）
+  const rows = members.map(m => ({
+    id: m.id, name: m.name,
+    cost: Number(m.month.cost || 0), tokens: m.month.total_tokens,
+  })).filter(x => x.cost > 0 || x.tokens > 0);
+  const byCost = rows.reduce((a, x) => a + x.cost, 0) > 0;
+  const valueOf = (x) => (byCost ? x.cost : x.tokens);
+  const total = rows.reduce((a, x) => a + valueOf(x), 0);
+  rows.sort((a, b) => valueOf(b) - valueOf(a));
+  let pie = '';
+  if (!total) {
+    pie = '<div class="empty">本月还没有调用</div>';
+  } else {
+    const cx = 95, cy = 95, r = 74, ri = 47;
+    if (rows.length === 1) {
+      // 只有一个人有量时直接画圆环，避免弧线首尾重合算不出来
+      pie = '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + colorFor(rows[0].id, ids) + '"/>' +
+        '<circle cx="' + cx + '" cy="' + cy + '" r="' + ri + '" fill="#ffffff"/>' +
+        '<title>' + esc(rows[0].name) + '：' + money3(rows[0].cost) + '（100%）</title>';
+    } else {
+      let ang = -Math.PI / 2;
+      rows.forEach(x => {
+        const frac = valueOf(x) / total;
+        const a2 = ang + frac * Math.PI * 2;
+        const large = frac > 0.5 ? 1 : 0;
+        const xo1 = cx + r * Math.cos(ang), yo1 = cy + r * Math.sin(ang);
+        const xo2 = cx + r * Math.cos(a2), yo2 = cy + r * Math.sin(a2);
+        const xi1 = cx + ri * Math.cos(ang), yi1 = cy + ri * Math.sin(ang);
+        const xi2 = cx + ri * Math.cos(a2), yi2 = cy + ri * Math.sin(a2);
+        const d = 'M ' + xo1.toFixed(2) + ' ' + yo1.toFixed(2) +
+          ' A ' + r + ' ' + r + ' 0 ' + large + ' 1 ' + xo2.toFixed(2) + ' ' + yo2.toFixed(2) +
+          ' L ' + xi2.toFixed(2) + ' ' + yi2.toFixed(2) +
+          ' A ' + ri + ' ' + ri + ' 0 ' + large + ' 0 ' + xi1.toFixed(2) + ' ' + yi1.toFixed(2) + ' Z';
+        pie += '<path d="' + d + '" fill="' + colorFor(x.id, ids) + '" stroke="#ffffff" stroke-width="1.5">' +
+          '<title>' + esc(x.name) + '：' + money3(x.cost) + '（' + pctText(valueOf(x), total) +
+          '）· ' + num(x.tokens) + ' tokens</title></path>';
+        ang = a2;
+      });
+    }
+    pie += '<text x="' + cx + '" y="' + (cy - 6) + '" text-anchor="middle" font-size="10" fill="#94a3b8">本月费用</text>';
+    pie += '<text x="' + cx + '" y="' + (cy + 15) + '" text-anchor="middle" font-size="17" font-weight="650" fill="#111827">' +
+      money(total) + '</text>';
+  }
+
+  box.innerHTML =
+    '<div class="chart"><h3>最近 14 天每日用量</h3>' +
+      '<div class="cap">一根柱是一天，按成员堆叠；鼠标停在色块上看数字</div>' +
+      '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img">' + grid + bars + '</svg>' +
+      '<div class="legend">' + (legend || '<span>还没有成员</span>') + '</div></div>' +
+    '<div class="chart"><h3>本月成员费用占比</h3>' +
+      '<div class="cap">共 ' + money(summary ? summary.month_cost : 0) + '（估算，按各模型单价折算）</div>' +
+      '<svg viewBox="0 0 190 190" class="donut" role="img">' + pie + '</svg>' +
+      '<div class="legend">' + rows.map(x =>
+        '<span><i style="background:' + colorFor(x.id, ids) + '"></i>' + esc(x.name) +
+        ' <b>' + money3(x.cost) + '</b> ' + pct(valueOf(x), total) + '</span>').join('') + '</div></div>';
+}
+
+/** 每月额度这一格：上限多少、是不是单独设的、本月已经花了多少。 */
+function limitCell(m) {
+  const e = esc(m.email);
+  const cap = Number(m.monthly_cap || 0);
+  const spent = Number((m.month && m.month.cost) || 0);
+  let txt, tag;
+  if (cap === 0) {
+    txt = '不限';
+    tag = '';
+  } else {
+    txt = money(cap);
+    tag = (m.monthly_cost === null || m.monthly_cost === undefined)
+      ? '<span class="tag">默认</span>' : '<span class="tag">单独设</span>';
+  }
+  // 本月已经撞线的人标红，管理员一眼能看到谁卡住了
+  const full = cap > 0 && spent >= cap;
+  // 花了但不到一分钱就写「<¥0.01」，别显示 ¥0.000 这种看着像没记上的数
+  const spentTxt = spent <= 0 ? '¥0.00' : (spent < 0.01 ? '<¥0.01' : money3(spent));
+  return '<span class="limit-cell">' + txt + tag +
+    (full ? '<span class="badge disabled" style="background:#fff1f2;color:#be123c">已用满</span>' : '') +
+    '<button onclick="openLimit(\'' + e + '\')">改</button></span>' +
+    '<div class="sub">本月已花 ' + spentTxt + '</div>';
+}
+
+function renderMembers(members) {
+  const t = document.getElementById('memberTable');
+  if (!members.length) { t.innerHTML = '<tr><td class="empty">还没有成员</td></tr>'; return; }
+  // 「创建时间」列去掉：和「通过时间」重复度高，多这一列会把操作按钮挤出可视区
+  t.innerHTML = '<thead><tr><th>姓名</th><th>邮箱</th><th>状态</th><th class="limit-th">每月额度</th>' +
+    '<th>通过时间</th><th>报到 IP</th><th>Key</th><th>备注</th><th>操作</th></tr></thead><tbody>' +
+    members.map(m => {
+      const e = esc(m.email);
+      let acts = '';
+      if (m.status === 'pending') {
+        acts = '<button class="btn ok sm" onclick="approve(\'' + e + '\')">通过</button> ' +
+               '<button class="btn bad sm" onclick="reject(\'' + e + '\')">拒绝</button> ';
+      } else if (m.status === 'active') {
+        acts = '<button class="btn bad sm" onclick="disable(\'' + e + '\')">停用</button> ';
+      } else {
+        acts = '<button class="btn ok sm" onclick="enable(\'' + e + '\')">恢复</button> ';
+      }
+      acts += '<button class="btn ghost sm" onclick="prefill(\'' + e + '\')">重发 Key</button> ';
+      acts += '<button class="btn ghost sm" onclick="revoke(\'' + e + '\')">吊销 Key</button>';
+      return '<tr><td><b>' + esc(m.name) + '</b></td><td>' + e + '</td><td>' + badge(m.status) + '</td>' +
+        '<td class="limit-td">' + limitCell(m) + '</td>' +
+        '<td class="muted">' + ts(m.approved_at) + '</td>' +
+        '<td class="muted">' + esc(m.requested_ip || '—') + '</td>' +
+        '<td><code>' + esc(m.key_prefix || '无') + '</code></td>' +
+        '<td class="muted">' + esc(m.note || '—') + '</td><td>' + acts + '</td></tr>';
+    }).join('') + '</tbody>';
+}
+
+async function loadAll() {
+  if (!S.token) return;
+  try {
+    const d = await api('/gw/api/admin/usage');
+    S.data = d;
+    setConn(true, '网关在线');
+    renderSpend(d.members, d.daily || []);
+    renderPending(d.members);
+    renderUsage(d.members, d.daily || [], d.summary);
+    renderMembers(d.members);
+    loadApplications();
+    loadPortal();
+    renderReconcile(d.summary);
+  } catch (err) {
+    setConn(false, '连不上网关');
+    toast(err.message, 'bad');
+  }
+}
+
+async function createKey() {
+  const name = document.getElementById('fName').value.trim();
+  let email = document.getElementById('fEmail').value.trim().toLowerCase();
+  const ip = document.getElementById('fIp').value.trim() || '*';
+  const label = document.getElementById('fLabel').value.trim();
+  if (!name || !email) return toast('姓名和邮箱都要填', 'bad');
+  if (!email.includes('@')) email = email + '@lab.local';
+  const btn = document.getElementById('btnCreate');
+  btn.disabled = true; btn.textContent = '生成中…';
+  try {
+    await api('/gw/api/admin/members', 'POST', { name: name, email: email });
+    const r = await api('/gw/api/admin/apikeys', 'POST',
+      { email: email, allowed_ips: ip, label: label, rotate: true });
+    document.getElementById('keyResult').classList.remove('hidden');
+    document.getElementById('keyText').textContent = r.api_key;
+    document.getElementById('keyTip').textContent =
+      '发给 ' + name + '（' + email + '）。他装好插件、粘贴这把 Key 后会出现在「待审批」，你点通过才生效。';
+    toast('Key 已生成，记得现在复制发给本人', 'ok');
+    document.getElementById('fName').value = '';
+    document.getElementById('fEmail').value = '';
+    document.getElementById('fLabel').value = '';
+    loadAll();
+  } catch (err) {
+    toast(err.message, 'bad');
+  } finally {
+    btn.disabled = false; btn.textContent = '生成 Key';
+  }
+}
+function copyKey() {
+  const t = document.getElementById('keyText').textContent;
+  if (navigator.clipboard) navigator.clipboard.writeText(t).then(() => toast('已复制', 'ok'), () => fallback());
+  else fallback();
+  function fallback() {
+    const a = document.createElement('textarea');
+    a.value = t; document.body.appendChild(a); a.select();
+    try { document.execCommand('copy'); toast('已复制', 'ok'); } catch { toast('复制失败，请手动选中', 'bad'); }
+    a.remove();
+  }
+}
+function prefill(email) {
+  switchTab('keys');
+  document.getElementById('fEmail').value = email;
+  document.getElementById('fIp').focus();
+  toast('已填好邮箱，点「生成 Key」会作废旧 Key 并签一把新的', 'ok');
+}
+
+async function setStatus(email, status, reason, okMsg) {
+  try {
+    const r = await api('/gw/api/admin/members/status', 'POST',
+      { email: email, status: status, reason: reason || '' });
+    toast(okMsg || r.note, 'ok');
+    loadAll();
+  } catch (err) { toast(err.message, 'bad'); }
+}
+function approve(email) { setStatus(email, 'active', '', '已通过审批，对方重新打开 DSH 即可使用'); }
+function reject(email)  { setStatus(email, 'disabled', '管理员拒绝申请', '已拒绝申请'); }
+function disable(email) { setStatus(email, 'disabled', '管理员停用', '已停用'); }
+function enable(email)  { setStatus(email, 'active', '', '已恢复'); }
+
+async function revoke(email) {
+  if (!confirm('确定吊销 ' + email + ' 的所有 Key？吊销后必须重新签发并私聊发给本人。')) return;
+  try {
+    const r = await api('/gw/api/admin/apikeys/revoke', 'POST',
+      { email: email, reason: '管理页吊销' });
+    toast('已吊销 ' + r.revoked + ' 把 Key', 'ok');
+    loadAll();
+  } catch (err) { toast(err.message, 'bad'); }
+}
+
+/* ---- 改额度上限 ---------------------------------------------------------- */
+let _limitEmail = '';
+
+function openLimit(email) {
+  const m = ((S.data && S.data.members) || []).find(x => x.email === email);
+  if (!m) return;
+  _limitEmail = email;
+  document.getElementById('limitWho').textContent = m.name + '（' + email + '）';
+  const def = (S.data.summary && S.data.summary.monthly_cost) || m.monthly_cap;
+  document.getElementById('limitDefault').textContent = money(def) + '/月';
+  document.getElementById('limitMonthly').value =
+    (m.monthly_cost === null || m.monthly_cost === undefined) ? '' : String(m.monthly_cost);
+  document.getElementById('limitTokens').value =
+    (m.monthly_tokens === null || m.monthly_tokens === undefined) ? '' : String(m.monthly_tokens);
+  document.getElementById('limitModal').classList.remove('hidden');
+  setTimeout(() => document.getElementById('limitMonthly').focus(), 30);
+}
+
+function closeLimit() {
+  document.getElementById('limitModal').classList.add('hidden');
+  _limitEmail = '';
+}
+
+/** 空 = null（不单独设）。金额允许两位小数，tokens 必须是整数。 */
+function limitValue(id, label, allowDecimal) {
+  const raw = document.getElementById(id).value.trim();
+  if (raw === '') return null;
+  const ok = allowDecimal ? /^\d+(\.\d{1,2})?$/.test(raw) : /^\d+$/.test(raw);
+  if (!ok) {
+    throw new Error(label + (allowDecimal ? '只能填非负数字，最多两位小数' : '只能填非负整数'));
+  }
+  return Number(raw);
+}
+
+async function saveLimit() {
+  if (!_limitEmail) return;
+  let cost, tokens;
+  try {
+    cost = limitValue('limitMonthly', '每月金额', true);
+    tokens = limitValue('limitTokens', '每月 tokens', false);
+  } catch (err) { toast(err.message, 'bad'); return; }
+  const email = _limitEmail;
+  try {
+    const r = await api('/gw/api/admin/members/limit', 'POST',
+      { email: email, monthly_cost: cost, monthly_tokens: tokens });
+    closeLimit();
+    toast(r.note, 'ok');
+    loadAll();
+    if (S.detailEmail === email) showDetail(email);   // 明细正开着就顺手刷新
+  } catch (err) { toast(err.message, 'bad'); }
+}
+
+async function showDetail(email) {
+  S.detailEmail = email;
+  const box = document.getElementById('detailBox');
+  box.classList.remove('hidden');
+  box.innerHTML = '<div class="empty">加载中…</div>';
+  try {
+    const d = await api('/gw/api/admin/usage?email=' + encodeURIComponent(email));
+    const m = d.member, q = d.quota;
+    const pct = q.monthly_tokens ? (q.group_month_tokens / q.monthly_tokens * 100).toFixed(1) : '0';
+    // 额度按「生效值 + 是不是单独设的」讲清楚，否则管理员看到 ¥60.00 分不清是默认还是手设的
+    const capTxt = q.monthly_cost > 0 ? money(q.monthly_cost) : '不限';
+    const capSrc = (q.monthly_cost_limit === null || q.monthly_cost_limit === undefined) ? '默认' : '单独设';
+    const tokenTxt = q.member_monthly_tokens > 0
+      ? '，个人本月上限 ' + num(q.member_monthly_tokens) + ' tokens'
+      : '';
+    let h = '<h2>' + esc(m.name) + ' <span class="muted" style="font-weight:400">' + esc(m.email) +
+      '</span> ' + badge(m.status) +
+      ' <button class="btn ghost sm" onclick="openLimit(\'' + esc(m.email) + '\')">改额度</button></h2>' +
+      '<p class="hint">今日 ' + num(d.today.calls) + ' 次 / ' + num(d.today.total_tokens) +
+      ' tokens（' + money3(d.today.cost) + '）　·　本月 ' + num(d.month.calls) + ' 次 / ' +
+      num(d.month.total_tokens) + ' tokens（' + money3(d.month.cost) + '，额度 ' + capTxt +
+      ' · ' + capSrc + tokenTxt + '）　·　累计 ' + num(d.total.total_tokens) + ' tokens（' +
+      money3(d.total.cost) + '）　·　全组本月已用 ' + pct + '%</p>' +
+      '<h3>按模型</h3><div class="scroll"><table><thead><tr><th>模型</th><th class="num">调用</th><th class="num">tokens</th><th class="num">费用</th></tr></thead><tbody>' +
+      (d.by_model.length ? d.by_model.map(x => '<tr><td>' + esc(x.model) + '</td><td class="num">' +
+        num(x.calls) + '</td><td class="num">' + num(x.total_tokens) + '</td><td class="num">' + money3(x.cost) + '</td></tr>').join('') :
+        '<tr><td colspan="4" class="empty">还没有调用记录</td></tr>') + '</tbody></table></div>' +
+      '<h3>最近调用</h3><div class="scroll"><table><thead><tr><th>时间</th><th>模型</th><th class="num">tokens</th><th>Key</th></tr></thead><tbody>' +
+      (d.recent.length ? d.recent.map(x => '<tr><td class="muted">' + ts(x.ts) + '</td><td>' +
+        esc(x.model) + '</td><td class="num">' + num(x.total_tokens) + '</td><td><code>' +
+        esc(x.key_id || '—') + '</code></td></tr>').join('') :
+        '<tr><td colspan="4" class="empty">还没有调用记录</td></tr>') + '</tbody></table></div>' +
+      '<h3>这个人的 Key</h3><div class="scroll"><table><thead><tr><th>Key</th><th>备注</th><th>绑定 IP</th><th>状态</th><th>最近使用</th></tr></thead><tbody>' +
+      (d.keys.length ? d.keys.map(k => '<tr><td><code>' + esc(k.key_prefix) + '</code></td><td>' +
+        esc(k.label || '—') + '</td><td>' + esc(k.allowed_ips || '—') + '</td><td>' +
+        (k.status === 'active' ? '<span class="badge active">有效</span>' : '<span class="badge disabled">已吊销</span>') +
+        '</td><td class="muted">' + ts(k.last_used_at) + '</td></tr>').join('') :
+        '<tr><td colspan="5" class="empty">还没签发 Key</td></tr>') + '</tbody></table></div>';
+    box.innerHTML = h;
+  } catch (err) { box.innerHTML = '<div class="empty">' + esc(err.message) + '</div>'; }
+}
+
+initToken();
+// 弹窗的关闭手势（Esc / 点遮罩）放在初始化段，离线自检脚本会把这段剥掉
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !document.getElementById('limitModal').classList.contains('hidden')) closeLimit();
+});
+document.getElementById('limitModal').addEventListener('click', (e) => {
+  if (e.target.id === 'limitModal') closeLimit();     // 点遮罩关掉，点卡片不关
+});
+switchTab(S.tab);        // 默认 ① 用量监控；?tab=keys / members 直接打开对应页
+if (S.token) loadAll();
+// 窗口变窄时名字要重新摆，否则会挤出边界
+let _rz = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(_rz);
+  _rz = setTimeout(layoutSpendLabels, 120);
+});
+setInterval(() => {
+  if (document.getElementById('autoRefresh').checked && !document.hidden && S.token) loadAll();
+}, 15000);
+</script>
+</body>
+</html>

@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>实验室 AI 助手</title>
+<style>
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0; background: #F7F7F5; color: #2C2C2A;
+  font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 14px; display: flex; overflow: hidden;
+}
+
+/* 侧栏 */
+#side {
+  width: 248px; flex: 0 0 248px; background: #FFFFFF;
+  border-right: 1px solid rgba(0,0,0,.1); display: flex; flex-direction: column;
+}
+#brand { padding: 18px 16px 12px; font-size: 14px; font-weight: 500; letter-spacing: .2px; }
+#newbtn {
+  margin: 0 12px 12px; padding: 9px 12px; border: 1px solid rgba(0,0,0,.14);
+  border-radius: 8px; background: #FFFFFF; cursor: pointer; font-size: 13px;
+  color: #2C2C2A; text-align: left;
+}
+#newbtn:hover { background: #F1EFE8; }
+#convlist { flex: 1; overflow-y: auto; padding: 0 8px 8px; }
+.conv {
+  padding: 9px 10px; border-radius: 7px; cursor: pointer; font-size: 13px;
+  color: #5F5E5A; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  display: flex; justify-content: space-between; align-items: center; gap: 6px;
+}
+.conv:hover { background: #F1EFE8; }
+.conv.on { background: #E6F1FB; color: #0C447C; }
+.conv .del { opacity: 0; font-size: 15px; color: #888780; padding: 0 2px; }
+.conv:hover .del { opacity: 1; }
+#userbar {
+  border-top: 1px solid rgba(0,0,0,.08); padding: 12px 14px;
+  font-size: 12px; color: #5F5E5A; display: flex; justify-content: space-between;
+  align-items: center; gap: 8px;
+}
+#userbar a { color: #888780; text-decoration: none; font-size: 12px; }
+#userbar a:hover { color: #A32D2D; }
+
+/* 主区 */
+#main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+#topbar {
+  height: 52px; flex: 0 0 52px; display: flex; align-items: center;
+  padding: 0 18px; border-bottom: 1px solid rgba(0,0,0,.08); gap: 12px;
+}
+#topbar select {
+  padding: 6px 10px; border: 1px solid rgba(0,0,0,.14); border-radius: 7px;
+  background: #fff; font-size: 13px; color: #2C2C2A; outline: none;
+}
+#hint { margin-left: auto; font-size: 12px; color: #888780; }
+
+#msgs { flex: 1; overflow-y: auto; padding: 24px 0 12px; }
+.wrap { max-width: 760px; margin: 0 auto; padding: 0 20px; }
+.msg { margin-bottom: 20px; }
+.role { font-size: 12px; color: #888780; margin-bottom: 6px; }
+.bubble { line-height: 1.75; white-space: pre-wrap; word-break: break-word; }
+.msg.user .bubble {
+  background: #E6F1FB; border-radius: 10px; padding: 10px 14px;
+  display: inline-block; max-width: 100%;
+}
+.bubble pre {
+  background: #F1EFE8; border-radius: 8px; padding: 12px 14px; overflow-x: auto;
+  font-family: ui-monospace, Consolas, "Courier New", monospace; font-size: 13px;
+  line-height: 1.6; margin: 10px 0;
+}
+.bubble code {
+  background: #F1EFE8; padding: 1px 5px; border-radius: 4px;
+  font-family: ui-monospace, Consolas, monospace; font-size: 13px;
+}
+.bubble pre code { background: none; padding: 0; }
+.empty { text-align: center; color: #888780; margin-top: 18vh; font-size: 14px; line-height: 2; }
+
+/* 输入区 */
+#composer { flex: 0 0 auto; padding: 0 0 18px; }
+#box {
+  max-width: 760px; margin: 0 auto; background: #fff; border: 1px solid rgba(0,0,0,.14);
+  border-radius: 12px; padding: 10px 12px; display: flex; gap: 10px; align-items: flex-end;
+}
+#box:focus-within { border-color: rgba(0,0,0,.3); }
+#input {
+  flex: 1; border: none; outline: none; resize: none; font: inherit; line-height: 1.6;
+  max-height: 180px; min-height: 24px; padding: 4px 2px; background: transparent; color: #2C2C2A;
+}
+#send {
+  flex: 0 0 auto; width: 34px; height: 34px; border-radius: 8px; border: none;
+  background: #185FA5; color: #fff; cursor: pointer; font-size: 15px; line-height: 1;
+}
+#send:disabled { background: #B4B2A9; cursor: not-allowed; }
+#foot { max-width: 760px; margin: 8px auto 0; font-size: 11px; color: #888780; text-align: center; }
+.errbox { color: #A32D2D; font-size: 13px; }
+</style>
+</head>
+<body>
+
+<div id="side">
+  <div id="brand">实验室 AI 助手</div>
+  <button id="newbtn">＋ 新对话</button>
+  <div id="convlist"></div>
+  <div id="userbar"><span id="who">加载中…</span><a href="/my" target="_blank" title="看本月花了多少、还剩多少">用量</a><a href="/gw/logout">退出</a></div>
+</div>
+
+<div id="main">
+  <div id="topbar">
+    <select id="model"></select>
+    <span id="hint"></span>
+  </div>
+  <div id="msgs"><div class="wrap" id="msgwrap">
+    <div class="empty" id="empty">问点什么吧<br><span style="font-size:13px">Ctrl + Enter 发送</span></div>
+  </div></div>
+  <div id="composer">
+    <div id="box">
+      <textarea id="input" rows="1" placeholder="输入问题…"></textarea>
+      <button id="send" title="发送">↑</button>
+    </div>
+    <div id="foot">内容会发送给 DeepSeek 处理，请勿输入敏感信息</div>
+  </div>
+</div>
+
+<script>
+let me = null, cid = null, busy = false, history = [];
+
+const $ = s => document.querySelector(s);
+const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+
+/* 极简 markdown：只处理代码块、行内代码、粗体。够用且不会引入依赖 */
+function render(text) {
+  let html = esc(text);
+  const blocks = [];
+  html = html.replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, (_, code) => {
+    blocks.push('<pre><code>' + code.replace(/\n$/, '') + '</code></pre>');
+    return '\u0000' + (blocks.length - 1) + '\u0000';
+  });
+  html = html.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  html = html.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/\u0000(\d+)\u0000/g, (_, i) => blocks[+i]);
+  return html;
+}
+
+async function api(path, opt) {
+  const r = await fetch(path, Object.assign({ credentials: 'same-origin' }, opt || {}));
+  if (r.status === 401) { location.href = '/login?e=token'; throw new Error('未登录'); }
+  return r;
+}
+
+function addMsg(role, text) {
+  $('#empty')?.remove();
+  const d = document.createElement('div');
+  d.className = 'msg ' + role;
+  d.innerHTML = '<div class="role">' + (role === 'user' ? '我' : 'AI') +
+                '</div><div class="bubble"></div>';
+  d.querySelector('.bubble').innerHTML = render(text || '');
+  $('#msgwrap').appendChild(d);
+  scroll();
+  return d.querySelector('.bubble');
+}
+
+function scroll() { const m = $('#msgs'); m.scrollTop = m.scrollHeight; }
+
+async function loadConvs() {
+  const r = await api('/gw/api/conversations');
+  const d = await r.json();
+  const box = $('#convlist');
+  box.innerHTML = '';
+  d.items.forEach(it => {
+    const el = document.createElement('div');
+    el.className = 'conv' + (it.id === cid ? ' on' : '');
+    el.innerHTML = '<span style="overflow:hidden;text-overflow:ellipsis">' +
+                   esc(it.title) + '</span><span class="del" title="删除">×</span>';
+    el.onclick = e => {
+      if (e.target.classList.contains('del')) { delConv(it.id); return; }
+      openConv(it.id);
+    };
+    box.appendChild(el);
+  });
+}
+
+async function openConv(id) {
+  cid = id;
+  const r = await api('/gw/api/conversations/' + id);
+  const d = await r.json();
+  history = d.messages.map(m => ({ role: m.role, content: m.content }));
+  $('#msgwrap').innerHTML = '<div class="empty" id="empty">…</div>';
+  $('#empty').remove();
+  d.messages.forEach(m => addMsg(m.role, m.content));
+  loadConvs();
+}
+
+async function delConv(id) {
+  if (!confirm('删除这个对话？')) return;
+  await api('/gw/api/conversations/' + id, { method: 'DELETE' });
+  if (cid === id) newChat();
+  loadConvs();
+}
+
+function newChat() {
+  cid = null; history = [];
+  $('#msgwrap').innerHTML = '<div class="empty" id="empty">问点什么吧<br>' +
+    '<span style="font-size:13px">Ctrl + Enter 发送</span></div>';
+  loadConvs();
+  $('#input').focus();
+}
+
+async function send() {
+  if (busy) return;
+  const text = $('#input').value.trim();
+  if (!text) return;
+
+  busy = true; $('#send').disabled = true;
+  $('#input').value = ''; $('#input').style.height = 'auto';
+  addMsg('user', text);
+  history.push({ role: 'user', content: text });
+  const bubble = addMsg('assistant', '');
+  let acc = '';
+
+  try {
+    const r = await api('/gw/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: history, model: $('#model').value, conversation_id: cid })
+    });
+    if (!r.ok) {
+      const e = await r.json().catch(() => ({ detail: '请求失败' }));
+      bubble.innerHTML = '<span class="errbox">' + esc(e.detail || '请求失败') + '</span>';
+      history.pop();
+      return;
+    }
+
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const parts = buf.split('\n\n');
+      buf = parts.pop();
+      for (const p of parts) {
+        const line = p.trim();
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (payload === '[DONE]') continue;
+        let obj;
+        try { obj = JSON.parse(payload); } catch { continue; }
+        if (obj.cid) { cid = obj.cid; }
+        if (obj.error) { bubble.innerHTML = '<span class="errbox">' + esc(obj.error) + '</span>'; }
+        if (obj.delta) { acc += obj.delta; bubble.innerHTML = render(acc); scroll(); }
+      }
+    }
+    if (acc) { history.push({ role: 'assistant', content: acc }); }
+    loadConvs();
+  } catch (e) {
+    bubble.innerHTML = '<span class="errbox">连接中断：' + esc(String(e)) + '</span>';
+  } finally {
+    busy = false; $('#send').disabled = false; $('#input').focus();
+  }
+}
+
+$('#send').onclick = send;
+$('#newbtn').onclick = newChat;
+$('#input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
+});
+$('#input').addEventListener('input', function () {
+  this.style.height = 'auto';
+  this.style.height = Math.min(this.scrollHeight, 180) + 'px';
+});
+
+(async function init() {
+  const r = await api('/gw/api/me');
+  me = await r.json();
+  $('#who').textContent = me.member.name + ' · ' + me.device.name;
+  const cap = me.limits.monthly_cost;
+  $('#hint').textContent = cap > 0 ? '每月额度 ¥' + Number(cap).toFixed(2) : '每月额度不限';
+  const sel = $('#model');
+  me.models.forEach(m => {
+    const o = document.createElement('option');
+    o.value = m.id; o.textContent = m.name;
+    if (m.id === me.default_model) o.selected = true;
+    sel.appendChild(o);
+  });
+  await loadConvs();
+  $('#input').focus();
+})();
+</script>
+</body>
+</html>

@@ -2,6 +2,13 @@
 
 同学只看 `README.md`，这里记维护用的东西。
 
+> **网关代码就在本仓库的 `winhost/` 目录里**（`app.py`、`admin.html`、`admin.bat`…）。
+> 克隆后 `cd winhost`，再照下面做。第一次装先跑 `install.bat` 或
+> `powershell -ExecutionPolicy Bypass -File .\setup.ps1`，它会建虚拟环境、装依赖、
+> 生成带随机令牌的 `config.json`。
+>
+> 同学**不需要** `winhost/`，他们只要根目录的 `一键安装.bat`。
+
 ## 管理面板（平时用这个）
 
 **桌面上的「实验室 AI 网关」图标，双击就开。** 它做三件事：网关没跑就在后台拉起来（无窗口）、

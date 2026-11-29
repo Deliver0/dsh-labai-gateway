@@ -1,0 +1,5 @@
+# Windows 专用文件：别做换行转换，否则 .bat 会被改成 LF 跑不起来
+*.bat -text
+*.ps1 -text
+*.ico binary
+*.png binary
