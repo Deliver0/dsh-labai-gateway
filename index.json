@@ -26,7 +26,7 @@
       "title": "Deliver0/dsh-labai-gateway",
       "description": {
         "en": "Connect DSH to the lab AI gateway in one double-click: type your name and email, the admin approves, and the script writes the provider config for you. No plugin, no Node, no manual key exchange.",
-        "zh": "实验室 AI 网关接入。双击一个脚本、填姓名邮箱，管理员在管理页点一下通过就装好了 —— 不用装插件、不用先要 Key、不用自己填地址。网关换 IP 双击「修复连接」自动重找。"
+        "zh": "实验室 AI 网关接入。双击一个脚本、填姓名邮箱，管理员在管理页点一下通过就装好了 —— 不用装插件、不用先要 Key、不用自己填地址。网关换 IP 双击「修复连接」自动重找。管理员端（网关本体）在仓库的 winhost/ 目录。"
       },
       "homepage": "https://github.com/Deliver0/dsh-labai-gateway",
       "repository": {
@@ -46,12 +46,12 @@
       },
       "versions": [
         {
-          "version": "1.1.1",
-          "publishTimestamp": 1795960142,
+          "version": "1.2.0",
+          "publishTimestamp": 1795962236,
           "source": {
             "type": "git",
             "url": "https://github.com/Deliver0/dsh-labai-gateway",
-            "commit": "dc290f97eed546532eb89c313edffb1883776cec"
+            "commit": "92a8cbf74ce3b22545fd9e3d2e3ead87ef5072e6"
           },
           "engines": {
             "dsh": ">=0.2.1"
