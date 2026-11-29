@@ -50,5 +50,8 @@
   "admin_allow_ips": ["127.0.0.1", "::1"],
 
   "_trust_proxy": "只有把网关架在 nginx / Caddy 后面才设 true（此时才信任 X-Forwarded-For）。直接暴露在局域网里开着它，别人伪造这个头就能绕开 API Key 的 IP 绑定。",
-  "trust_proxy": false
+  "trust_proxy": false,
+
+  "_balance_watch_minutes": "后台多久记一次 DeepSeek 余额快照（分钟），0 = 关。没有它的话只有你打开管理页时才记，夜里余额被花了查不出来。查余额不计费。",
+  "balance_watch_minutes": 10
 }

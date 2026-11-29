@@ -33,6 +33,7 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 | `tools/launch.py` | 桌面快捷方式背后的启动器（无窗口） |
 | `tools/make_shortcut.py` | 生成桌面图标 / 开机自启 |
 | `tools/calibrate_cost.py` | 用账户余额校准记账口径 |
+| `tools/members_bulk.py` | 批量停用 / 恢复成员（排查「到底是谁在花钱」的隔离实验） |
 | `tools/check_charts.mjs` | 管理页渲染自检 |
 | `e2e_*.py` | 端到端自检（审批链路 / 门户） |
 

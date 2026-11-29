@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import ipaddress
@@ -84,6 +85,9 @@ DEFAULTS = {
     # 只有把网关架在 nginx / Caddy 后面时才置 true：此时才信任 X-Forwarded-For。
     # 直接暴露在局域网里开着它，别人伪造这个头就能绕开 API Key 的 IP 绑定。
     "trust_proxy": False,
+    # 后台多久记一次账户余额快照（分钟）。0 = 关。
+    # 没有它的话，只有管理员打开管理页时才会记 —— 夜里没人看，余额掉多少就查不出来。
+    "balance_watch_minutes": 10,
 }
 
 
@@ -2957,3 +2961,28 @@ def admin_page():
         return HTMLResponse("<h1>找不到 admin.html</h1>", status_code=500)
     return HTMLResponse(page.read_text(encoding="utf-8"),
                         headers={"Cache-Control": "no-store"})
+
+
+# ---------------------------------------------------------------------------
+# 余额看门狗：没人开管理页的时候也按时记余额快照
+#
+# 快照以前只在 GET /gw/api/admin/usage 里顺手记（_maybe_snapshot），
+# 也就是说管理员不刷页面就没有记录。夜里余额被谁花了，第二天根本查不出来。
+# 这里起一个后台协程，按 config.balance_watch_minutes 定时记（默认 10 分钟，
+# 填 0 关掉）。DeepSeek 的 /user/balance 不计费，查多少次都不要钱。
+# ---------------------------------------------------------------------------
+@app.on_event("startup")
+async def _balance_watchdog():
+    async def loop():
+        while True:
+            gap = int(CONF.get("balance_watch_minutes") or 0)
+            if gap <= 0:
+                return
+            await asyncio.sleep(gap * 60)
+            try:
+                # _maybe_snapshot 自己会看「距上一条多久」，这里把阈值卡在
+                # 略小于间隔的位置，免得因为几秒误差被它跳过。
+                await asyncio.to_thread(_maybe_snapshot, max(gap * 60 - 60, 60))
+            except Exception:
+                pass
+    asyncio.create_task(loop())

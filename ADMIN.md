@@ -252,6 +252,28 @@ curl -H "X-Admin-Token: $TOKEN" -H "Content-Type: application/json" \
 > `cache_read_input_tokens`，命中缓存的输入整段不计费。现在前者把记账放在 `finally`，
 > 后者把命中/未命中分开记。
 
+### 隔离实验：钱到底是不是同学花的
+
+怀疑有人在绕开网关直连时，全停一遍最快能分清：
+
+```powershell
+python tools\members_bulk.py status        # 现在谁在用
+python tools\members_bulk.py disable-all   # 先备份状态，再把所有人停用
+# 等几个小时，回来看看管理页的余额对账
+python tools\members_bulk.py restore       # 按备份原样恢复
+```
+
+停用只改 `members.status`，Key、用量、门户账号全都不动，恢复后原样可用。停用期间
+同学调接口会拿到 403 `member_disabled`，门户也登不进去。备份文件是
+`data/members-status-<时间>.json`，`restore` 默认用最近的一份，也可以指定。
+
+**全停了余额还在掉，那就不是同学花的** —— 是 `deepseek_api_key` 本身在别处被用：
+账号主人自己的其他工具、旧电脑上残留的配置、或者 Key 已经泄露出去。这时候换 Key 是
+唯一有效的止损，换完只填进 `config.json`，重启网关。
+
+余额快照现在是后台定时记的（`balance_watch_minutes`，默认 10 分钟，填 0 关），
+不用一直开着管理页也会有数据 —— 夜里谁在花钱，第二天能看到每分钟级的曲线。
+
 > 额度改过两次口径：早期按「每天 120 条消息」（`members.daily_limit`，单位条），
 > 后来按「每天几元」（`members.daily_cost`），现在按「每月几元」（`members.monthly_cost`）。
 > 前两列代码里完全不读，第一次加 `monthly_cost` 时会被自动清空。
