@@ -1385,13 +1385,16 @@ def quota_error(member_id: str) -> str | None:
                 return (f"你本月的额度用完了（{member_token_cap:,} tokens/月）。"
                         "请联系管理员调整上限。")
 
-        month_tokens = c.execute(
-            "SELECT COALESCE(SUM(prompt_tokens + completion_tokens), 0) FROM usage "
-            "WHERE ts >= ? AND ts < ?", month_window(),
-        ).fetchone()[0]
-        group_cap = int(CONF["monthly_tokens"])
-        if group_cap > 0 and month_tokens >= group_cap:
-            return "全组本月的总用量已达上限，请联系管理员。"
+        # 全组兜底上限默认关掉（monthly_tokens = 0）：额度只按「每人每月多少钱」算，
+        # 一个人花超了拦他一个，不该因为他把全组一起停了。想要兜底就填个数。
+        group_cap = int(CONF.get("monthly_tokens") or 0)
+        if group_cap > 0:
+            month_tokens = c.execute(
+                "SELECT COALESCE(SUM(prompt_tokens + completion_tokens), 0) FROM usage "
+                "WHERE ts >= ? AND ts < ?", month_window(),
+            ).fetchone()[0]
+            if month_tokens >= group_cap:
+                return "全组本月的总用量已达上限，请联系管理员。"
     return None
 
 
@@ -1501,28 +1504,40 @@ async def chat(body: ChatIn, request: Request):
                             collected.append(piece)
                             yield f"data: {json.dumps({'delta': piece})}\n\n".encode()
 
-            answer = "".join(collected)
-            with closing(db()) as c:
-                c.execute(
-                    "INSERT INTO messages(cid, role, content, created_at) VALUES(?,?,?,?)",
-                    (cid, "assistant", answer, now_iso()),
-                )
-                c.execute(
-                    "INSERT INTO usage(member_id, device_id, ts, model, prompt_tokens, "
-                    "completion_tokens, cache_hit_tokens, cache_miss_tokens, peak) "
-                    "VALUES(?,?,?,?,?,?,?,?,?)",
-                    (row["member_id"], row["id"], now_iso(), model,
-                     usage["prompt_tokens"], usage["completion_tokens"],
-                     usage["hit"],
-                     usage["miss"] if usage["miss"] is not None
-                     else max(int(usage["prompt_tokens"]) - int(usage["hit"]), 0),
-                     1 if is_peak() else 0),
-                )
-                c.commit()
             yield b"data: [DONE]\n\n"
 
         except httpx.HTTPError as exc:
             yield f"data: {json.dumps({'error': f'网络错误: {exc}'})}\n\n".encode()
+        finally:
+            # 记账放 finally：同学中途关页面、点「停止」、切走标签页，生成器会被
+            # 取消（GeneratorExit），根本走不到正常出口。可上游那边已经按 token
+            # 扣过钱了 —— 不记这一笔，账就少一块，额度也就永远拦不住人。
+            # 全 0 的不写：上游没来得及发 usage 就被切断，写一条 0 只会污染统计。
+            pt = int(usage["prompt_tokens"] or 0)
+            ct = int(usage["completion_tokens"] or 0)
+            if pt or ct:
+                hit = int(usage["hit"] or 0)
+                miss = usage["miss"]
+                miss = pt - hit if miss is None else int(miss)
+                try:
+                    with closing(db()) as c:
+                        answer = "".join(collected)
+                        if answer:
+                            c.execute(
+                                "INSERT INTO messages(cid, role, content, created_at) "
+                                "VALUES(?,?,?,?)",
+                                (cid, "assistant", answer, now_iso()),
+                            )
+                        c.execute(
+                            "INSERT INTO usage(member_id, device_id, ts, model, prompt_tokens, "
+                            "completion_tokens, cache_hit_tokens, cache_miss_tokens, peak) "
+                            "VALUES(?,?,?,?,?,?,?,?,?)",
+                            (row["member_id"], row["id"], now_iso(), model,
+                             pt, ct, hit, max(miss, 0), 1 if is_peak() else 0),
+                        )
+                        c.commit()
+                except sqlite3.Error:
+                    pass
 
     return StreamingResponse(
         event_stream(),
@@ -1702,6 +1717,10 @@ def record_api_usage(member_id: str, key_id: str, model: str,
     if miss < 0:
         miss = 0
     peak = 1 if is_peak(at) else 0
+    if not pt and not int(completion_tokens or 0):
+        # 上游没来得及发 usage（客户端中途断开最常见）时是全 0。写进去只会把
+        # 「调用次数」撑大、把人均成本摊薄，反而看不出谁在真花钱。跳过。
+        return
     try:
         with closing(db()) as c:
             c.execute(
@@ -1890,13 +1909,18 @@ async def v1_messages(request: Request):
             return JSONResponse({"type": "error", "error": {"message": resp.text[:200]}},
                                 status_code=502)
         u = (data or {}).get("usage") or {}
-        record_api_usage(member_id, key_id, model,
-                         int(u.get("input_tokens") or 0),
-                         int(u.get("output_tokens") or 0))
+        # Anthropic 的 input_tokens 不含缓存命中那部分（跟 OpenAI 的 prompt_tokens
+        # 不一样），cache_read_input_tokens 要单独加回去 —— 否则命中缓存的输入
+        # 完全不进账，学生看着便宜，实际余额在掉。
+        hit = int(u.get("cache_read_input_tokens") or 0)
+        miss = int(u.get("input_tokens") or 0)
+        record_api_usage(member_id, key_id, model, hit + miss,
+                         int(u.get("output_tokens") or 0),
+                         cache_hit=hit, cache_miss=miss)
         return JSONResponse(data, status_code=resp.status_code)
 
     async def gen():
-        usage = {"in": 0, "out": 0}
+        usage = {"in": 0, "out": 0, "hit": 0}
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
                 async with client.stream("POST", url, headers=headers, json=body) as resp:
@@ -1917,7 +1941,8 @@ async def v1_messages(request: Request):
                                 if isinstance(obj, dict):
                                     if obj.get("type") == "message_start":
                                         u = (obj.get("message") or {}).get("usage") or {}
-                                        usage["in"] = int(u.get("input_tokens") or 0)
+                                        usage["hit"] = int(u.get("cache_read_input_tokens") or 0)
+                                        usage["in"] = int(u.get("input_tokens") or 0) + usage["hit"]
                                     elif obj.get("type") == "message_delta":
                                         u = obj.get("usage") or {}
                                         if u.get("output_tokens"):
@@ -1927,7 +1952,9 @@ async def v1_messages(request: Request):
             err = {"type": "error", "error": {"type": "api_error", "message": str(exc)}}
             yield f"event: error\ndata: {json.dumps(err, ensure_ascii=False)}\n\n".encode()
         finally:
-            record_api_usage(member_id, key_id, model, usage["in"], usage["out"])
+            record_api_usage(member_id, key_id, model, usage["in"], usage["out"],
+                             cache_hit=usage["hit"],
+                             cache_miss=max(usage["in"] - usage["hit"], 0))
 
     return StreamingResponse(
         gen(),
