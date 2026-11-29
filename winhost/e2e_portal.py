@@ -91,6 +91,40 @@ def main():
                  {"email": EMAIL, "status": "active"}, admin=True)
     check("成员通过审批（变成 active）", st == 200, f"http={st}")
 
+    print("\n[登录失败要说清是哪一种]")
+    # 三种「查不到」以前混成一句话「没有这个账号」，用户只能猜。
+    # 现在分开：不在名单 / 没审批 / 只是还没设密码。
+    st, d = call("/gw/api/my/login", "POST", {"email": "nobody@nowhere.com", "password": PW})
+    check("不在名单 -> 提示不在名单",
+          st == 404 and "不在实验室名单" in d.get("detail", ""),
+          f"http={st} {d.get('detail', '')}")
+
+    st, d = call("/gw/api/my/login", "POST", {"email": EMAIL, "password": PW})
+    check("名单内但没设过密码 -> 提示去注册",
+          st == 404 and "还没设过密码" in d.get("detail", ""),
+          f"http={st} {d.get('detail', '')}")
+
+    print("\n[管理员直接设密码（没注册也能设）]")
+    st, d = call("/gw/api/admin/portal/setpw", "POST",
+                 {"email": EMAIL, "password": "admin123"}, admin=True)
+    check("管理员给未注册的人设密码", st == 200, f"http={st}")
+    opa, _ = opener()
+    st, d = call("/gw/api/my/login", "POST", {"email": EMAIL, "password": "admin123"}, op=opa)
+    check("学生用这个密码能登录", st == 200, f"http={st}")
+
+    st, d = call("/gw/api/admin/portal/setpw", "POST",
+                 {"email": EMAIL, "password": "admin456"}, admin=True)
+    check("管理员覆盖密码", st == 200, f"http={st}")
+    st, d = call("/gw/api/my/login", "POST", {"email": EMAIL, "password": "admin123"})
+    check("旧密码立刻失效", st == 401, f"http={st}")
+
+    st, d = call("/gw/api/admin/portal/setpw", "POST",
+                 {"email": "ghost@nowhere.com", "password": "admin123"}, admin=True)
+    check("给名单外的人设密码被拒", st == 404, f"http={st}")
+
+    # 清回未注册，后面的注册流程从头走
+    call("/gw/api/admin/portal/reset", "POST", {"email": EMAIL}, admin=True)
+
     print("\n[注册]")
     op, jar = opener()
     st, d = call("/gw/api/my/register", "POST",

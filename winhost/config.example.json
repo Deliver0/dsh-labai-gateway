@@ -44,5 +44,11 @@
   "cookie_secure": false,
   "invite_ttl_hours": 24,
   "auto_approve": true,
-  "identity_mode": "device"
+  "identity_mode": "device",
+
+  "_admin_allow_ips": "管理接口只允许这些来源 IP 访问。默认只有网关本机；要在别的电脑上开管理页，把那个 IP 加进来（支持 10.16.35.0/24 这种网段）。填 * 表示不限制，不建议。",
+  "admin_allow_ips": ["127.0.0.1", "::1"],
+
+  "_trust_proxy": "只有把网关架在 nginx / Caddy 后面才设 true（此时才信任 X-Forwarded-For）。直接暴露在局域网里开着它，别人伪造这个头就能绕开 API Key 的 IP 绑定。",
+  "trust_proxy": false
 }

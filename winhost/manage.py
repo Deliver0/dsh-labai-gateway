@@ -54,7 +54,10 @@ def start() -> None:
     print(f"启动中… 访问 http://127.0.0.1:{port}")
     print("按 Ctrl+C 停止\n")
     import uvicorn
-    uvicorn.run("app:app", host="0.0.0.0", port=port, proxy_headers=True, log_level="info")
+    # proxy_headers 只在确实架了反向代理时打开。默认关掉，否则 uvicorn 会把
+    # X-Forwarded-For 当成真实来源 —— 局域网里谁都能伪造，API Key 绑 IP 就形同虚设。
+    uvicorn.run("app:app", host="0.0.0.0", port=port,
+                proxy_headers=bool(c.get("trust_proxy")), log_level="info")
 
 
 def stop() -> None:

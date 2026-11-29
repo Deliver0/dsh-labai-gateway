@@ -316,7 +316,7 @@
 <script>
 'use strict';
 
-const S = { token: '', data: null, tab: 'usage', detailEmail: '' };
+const S = { token: '', data: null, tab: 'usage', detailEmail: '', portal: [], portalMiss: [] };
 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
@@ -441,6 +441,15 @@ async function api(path, method, body) {
     document.getElementById('tokenBar').classList.remove('hidden');
     setConn(false, '令牌无效');
     throw new Error('管理员令牌无效，请重新粘贴');
+  }
+  /* 403 多半是 IP 白名单：管理接口默认只让网关那台机器访问 */
+  if (r.status === 403) {
+    setConn(false, '本机才有管理权限');
+    throw new Error(d.detail || '这台机器没有管理权限');
+  }
+  if (r.status === 429) {
+    setConn(false, '令牌错误次数过多');
+    throw new Error(d.detail || '试太多次了，过几分钟再来');
   }
   if (!r.ok) throw new Error(d.detail || d.error?.message || ('HTTP ' + r.status));
   return d;
@@ -668,15 +677,27 @@ function renderPortal(d) {
         '<td class="muted">' + tsCN(a.last_login_at) + '</td>' +
         '<td class="mono muted">' + esc(a.reg_ip || '—') + '</td>' +
         /* 用下标传参，别把邮箱拼进 onclick —— 邮箱里的引号会把 JS 字符串截断 */
-        '<td><button class="btn ghost sm" onclick="resetPortalAt(' + i + ')">重置密码</button></td>' +
+        '<td><button class="btn ghost sm" onclick="askPortalPw(S.portal[' + i + '])">重设密码</button></td>' +
         '</tr>';
     });
     h += '</tbody></table></div>';
   }
   const miss = d.unregistered || [];
+  S.portalMiss = miss;
   if (miss.length) {
-    h += '<div class="sub" style="margin-top:10px">还没注册（' + miss.length + ' 人）：' +
-      miss.map(m => esc(m.name)).join('、') + '</div>';
+    /* 这里以前只列名字，管理员看不出「谁还没开」——学生来问「我登不上」时
+       对不上号。现在列邮箱，并且能当场给他设一个临时密码发过去。 */
+    h += '<div class="sub" style="margin-top:12px">还没设过密码（' + miss.length + ' 人）：</div>' +
+      '<div class="scroll"><table><thead><tr>' +
+      '<th>姓名</th><th>邮箱</th><th></th></tr></thead><tbody>';
+    miss.forEach((m, i) => {
+      h += '<tr>' +
+        '<td>' + esc(m.name) + '</td>' +
+        '<td class="mono">' + esc(m.email) + '</td>' +
+        '<td><button class="btn ghost sm" onclick="askPortalPw(S.portalMiss[' + i + '])">帮他设密码</button></td>' +
+        '</tr>';
+    });
+    h += '</tbody></table></div>';
   }
   document.getElementById('portalList').innerHTML = h;
 }
@@ -704,7 +725,27 @@ function fallbackCopy(text, done) {
   ta.remove();
 }
 
-async function resetPortalAt(i) {  const a = (S.portal || [])[i];
+/* 直接给某个邮箱设一个临时密码（没账号就建）。比「删掉让他重新注册」实用：
+   学生来一句「我登不上」，管理员在这儿敲个密码发过去就完事。 */
+async function askPortalPw(rec) {
+  if (!rec || !rec.email) return;
+  const who = rec.name ? rec.name + '（' + rec.email + '）' : rec.email;
+  const pw = prompt('给 ' + who + ' 设一个临时密码（至少 6 位）。\n' +
+    '设好之后把密码发给他，他登录进去可以自己改：');
+  if (pw === null) return;
+  const clean = pw.trim();
+  if (clean.length < 6) return toast('密码至少 6 位', 'bad');
+  try {
+    const r = await api('/gw/api/admin/portal/setpw', 'POST',
+      { email: rec.email, password: clean });
+    toast('已设好，把密码「' + clean + '」发给 ' + (rec.name || rec.email), 'ok');
+    loadPortal();
+  } catch (err) { toast(err.message, 'bad'); }
+}
+
+/* 彻底清掉门户账号（接口保留，页面上用不到 —— 要清就在控制台调 resetPortalAt） */
+async function resetPortalAt(i) {
+  const a = (S.portal || [])[i];
   if (!a) return;
   if (!confirm('清掉 ' + a.email + ' 的门户密码？\n他需要用同一个邮箱重新注册一次。DSH 不受影响。')) return;
   try {

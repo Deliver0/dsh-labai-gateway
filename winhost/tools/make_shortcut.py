@@ -153,7 +153,7 @@ def add_startup() -> str:
     py = BASE / ".venv" / "Scripts" / "python.exe"
     task = "LabAIGateway"
     cmd = (f'"{py}" -m uvicorn app:app --host 0.0.0.0 --port 8800 '
-           f'--log-level warning')
+           f'--log-level warning --no-proxy-headers')
     ps(f'schtasks /Delete /TN "{task}" /F 2>$null | Out-Null')
     ps(f'schtasks /Create /TN "{task}" /SC ONLOGON /RL HIGHEST /F '
        f'/TR "cmd /c cd /d \"{BASE}\" && {cmd}"')

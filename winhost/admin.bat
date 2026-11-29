@@ -28,7 +28,8 @@ if errorlevel 1 set "NEED_START=1"
 
 if "%NEED_START%"=="1" (
   echo   Gateway is not running. Starting it in a minimized window...
-  start "LabAI Gateway" /min ".venv\Scripts\python.exe" -m uvicorn app:app --host 0.0.0.0 --port 8800 --log-level warning
+  rem Use manage.py start: it decides whether to trust X-Forwarded-For, per config.json
+  start "LabAI Gateway" /min ".venv\Scripts\python.exe" manage.py start
 ) else (
   echo   Gateway is already running.
 )

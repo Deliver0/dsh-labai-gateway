@@ -76,6 +76,14 @@ DEFAULTS = {
     "api_enabled": True,
     # 为 true 时，API Key 必须带 IP 绑定；没有绑定的 key 一律拒绝
     "api_require_ip": True,
+    # 管理接口的 IP 白名单。默认只允许「网关这台机器自己」访问（含 127.0.0.1 和本机网卡地址）。
+    # 要在别的电脑上开管理页，把那台机器的 IP 加进来，例如
+    #   "admin_allow_ips": ["127.0.0.1", "::1", "10.16.35.7"]
+    # 填 "*" 表示不限制 —— 局域网里任何人拿到令牌就能改额度，不建议。
+    "admin_allow_ips": ["127.0.0.1", "::1"],
+    # 只有把网关架在 nginx / Caddy 后面时才置 true：此时才信任 X-Forwarded-For。
+    # 直接暴露在局域网里开着它，别人伪造这个头就能绕开 API Key 的 IP 绑定。
+    "trust_proxy": False,
 }
 
 
@@ -361,10 +369,21 @@ _migrate()
 
 
 def client_ip(request: Request) -> str:
-    fwd = request.headers.get("x-forwarded-for", "")
-    if fwd:
-        return fwd.split(",")[0].strip()
+    """请求来源 IP。
+
+    默认**不信任** X-Forwarded-For：这个头谁都能伪造，信了它，
+    「API Key 绑 IP」就等于没绑 —— 换台机器加一行头就绕过去了。
+    只有确实架在反向代理后面（config.trust_proxy = true）才读它。
+    """
+    if CONF.get("trust_proxy"):
+        fwd = request.headers.get("x-forwarded-for", "")
+        if fwd:
+            return fwd.split(",")[0].strip()
     return request.client.host if request.client else ""
+
+
+_LAN_CACHE: dict = {"ip": "", "ts": 0.0}
+_LAN_TTL = 60.0   # 秒。笔记本换了 WiFi 也能一分钟内跟上。
 
 
 def lan_ip() -> str:
@@ -372,15 +391,25 @@ def lan_ip() -> str:
 
     不真的发包：UDP connect 只让系统选一条路由，取出来的就是出口网卡地址。
     拿不到（没插网线、只有回环）就返回空串，调用方自己回落到 location.origin。
+
+    结果缓存 60 秒 —— 管理接口每次请求都要判断「是不是本机」，不缓存的话
+    每个请求都开一个 socket。
     """
+    now = time.monotonic()
+    if _LAN_CACHE["ip"] and now - _LAN_CACHE["ts"] < _LAN_TTL:
+        return _LAN_CACHE["ip"]
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("10.255.255.255", 1))
-        return s.getsockname()[0]
+        ip = s.getsockname()[0]
     except OSError:
-        return ""
+        ip = ""
     finally:
         s.close()
+    if ip:
+        _LAN_CACHE["ip"] = ip
+        _LAN_CACHE["ts"] = now
+    return ip
 
 
 def log_login(device_id, member_id, request, ok: bool, reason: str = "") -> None:
@@ -500,6 +529,90 @@ def current_identity(request: Request):
 def require_admin(x_admin_token: str = Header(default="")) -> None:
     if not secrets.compare_digest(x_admin_token, CONF["admin_token"]):
         raise HTTPException(status_code=401, detail="管理员令牌无效")
+
+
+# ---------------------------------------------------------------------------
+# 管理接口的两道闸
+#
+# 1) 来源 IP：默认只放行「网关这台机器自己」。开源之后，任何同学都能看到
+#    /gw/api/admin/* 这些路径长什么样，所以不能只靠令牌 —— 令牌一旦被看到
+#    （共享屏幕、截图、浏览器历史），人就进去了。默认关在门外，要看就去
+#    config.json 里加 IP，这是有意的取舍。
+# 2) 令牌错误限流：同一个 IP 10 分钟内错 10 次就停 10 分钟，挡住暴力猜。
+#
+# 注意：这两道闸都不替代令牌本身 —— 令牌还是 32 位随机串，比对走
+# secrets.compare_digest（常数时间，不泄露「前几位对了」这种信息）。
+# ---------------------------------------------------------------------------
+ADMIN_FAIL_WINDOW = 600      # 秒
+ADMIN_FAIL_MAX = 10
+_ADMIN_FAILS: dict[str, list[float]] = {}
+
+
+def _own_ips() -> set[str]:
+    """这台机器自己的地址。用 127.0.0.1 或它自己的局域网 IP 打开管理页都算本机。"""
+    ips = {"127.0.0.1", "::1"}
+    host = lan_ip()
+    if host:
+        ips.add(host)
+    return ips
+
+
+def admin_ip_ok(ip: str) -> bool:
+    if ip in _own_ips():
+        return True
+    allowed = CONF.get("admin_allow_ips")
+    if not allowed:
+        return False
+    return ip_allowed(ip, allowed)
+
+
+@app.middleware("http")
+async def admin_guard(request: Request, call_next):
+    path = request.url.path
+    if not path.startswith("/gw/api/admin"):
+        return await call_next(request)
+
+    ip = client_ip(request)
+    if not admin_ip_ok(ip):
+        return JSONResponse(
+            status_code=403,
+            content={"detail": (
+                f"管理接口只允许在网关这台机器上访问（当前来源 {ip}）。"
+                "要在别的电脑上管理，把那台机器的 IP 加进 config.json 的 "
+                "admin_allow_ips，然后重启网关。")},
+        )
+
+    now = time.time()
+    fails = [t for t in _ADMIN_FAILS.get(ip, []) if now - t < ADMIN_FAIL_WINDOW]
+    # 本机不计数：管理员在自己机器上多敲错几次不该被锁十分钟，
+    # 而且能在这台机器上跑代码的人本来就能直接读 config.json。
+    if ip not in _own_ips() and len(fails) >= ADMIN_FAIL_MAX:
+        wait = int(ADMIN_FAIL_WINDOW - (now - fails[0])) + 1
+        return JSONResponse(
+            status_code=429,
+            content={"detail": f"管理员令牌连续错误太多次，{wait} 秒后再试。"},
+        )
+    _ADMIN_FAILS[ip] = fails
+
+    resp = await call_next(request)
+    if resp.status_code == 401:
+        fails.append(now)
+        _ADMIN_FAILS[ip] = fails
+    return resp
+
+
+@app.middleware("http")
+async def sec_headers(request: Request, call_next):
+    """几个便宜的安全头：不给嗅探 MIME、不让被别的站嵌进 iframe、不外传 Referer。
+
+    Referrer 特别说明：管理页的地址里可能带 ?token=…（脚本会立刻 replaceState 抹掉），
+    万一没抹干净，no-referrer 也不会把它带到外站去。
+    """
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    return resp
 
 
 # ---------------------------------------------------------------------------
@@ -929,8 +1042,21 @@ def portal_login(body: PortalLoginIn, request: Request):
     with closing(db()) as c:
         acc = c.execute("SELECT * FROM portal_accounts WHERE email = ?", (email,)).fetchone()
         if acc is None:
-            raise HTTPException(status_code=404,
-                                detail="没有这个账号。第一次用请切到「首次注册」。")
+            # 「查不到账号」有三种完全不同的原因，混在一句话里，用户只能猜。
+            # 分开说：不在名单 / 没审批 / 只是还没设密码（点「首次注册」就好）。
+            known = c.execute("SELECT status FROM members WHERE lower(email) = ?",
+                              (email,)).fetchone()
+            if known is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="这个邮箱不在实验室名单里。请用当时登记的那个邮箱；"
+                           "确认没写错就找管理员把你加进去。")
+            if known["status"] != "active":
+                raise HTTPException(status_code=403,
+                                    detail="这个账号还没通过审批或被停用了，先找管理员。")
+            raise HTTPException(
+                status_code=404,
+                detail="这个邮箱还没设过密码。用同一个邮箱先注册一次，设个密码就能进。")
         if acc["locked_until"] and acc["locked_until"] > now_iso():
             try:
                 until = datetime.fromisoformat(acc["locked_until"]).astimezone(TZ_CN)
@@ -1047,6 +1173,46 @@ def admin_portal_reset(body: PortalEmailIn, x_admin_token: str = Header(default=
         c.commit()
     return {"ok": True, "email": email,
             "note": "已清掉密码，让本人用同一个邮箱重新注册即可。他的 DSH 不受影响。"}
+
+
+@app.post("/gw/api/admin/portal/setpw")
+def admin_portal_setpw(body: PortalRegisterIn, x_admin_token: str = Header(default="")):
+    """管理员直接给某个邮箱设门户密码：没账号就建，有就覆盖。
+
+    用途：本人自己注册总是不成功、或者忘了密码又等不及的时候，
+    管理员在管理页设一个临时密码发过去，让他登录后自己改。
+    只管「看用量」这个页面，不碰 DSH 的 Key。
+    """
+    require_admin(x_admin_token)
+    email = (body.email or "").strip().lower()
+    pw = _check_pw(body.password)
+    with closing(db()) as c:
+        m = c.execute("SELECT id, name, email, status FROM members WHERE lower(email) = ?",
+                      (email,)).fetchone()
+        if m is None:
+            raise HTTPException(status_code=404, detail="这个邮箱不在成员名单里")
+        if m["status"] != "active":
+            raise HTTPException(status_code=403,
+                                detail="这个成员还不是 active，先在成员管理里通过审批")
+        now = now_iso()
+        acc = c.execute("SELECT member_id FROM portal_accounts WHERE member_id = ?",
+                        (m["id"],)).fetchone()
+        if acc is None:
+            c.execute(
+                "INSERT INTO portal_accounts(member_id, email, pw_hash, created_at, "
+                "last_login_at, reg_ip, last_ip, fail_count, locked_until) "
+                "VALUES(?,?,?,?,?,?,?,0,NULL)",
+                (m["id"], email, pw_hash(pw), now, now, "admin", "admin"),
+            )
+        else:
+            c.execute(
+                "UPDATE portal_accounts SET pw_hash = ?, fail_count = 0, "
+                "locked_until = NULL, last_ip = ? WHERE member_id = ?",
+                (pw_hash(pw), "admin", m["id"]),
+            )
+        c.commit()
+    return {"ok": True, "email": email,
+            "note": "密码已设好。让他用这个密码登录，进去后自己改。"}
 
 
 # ---------------------------------------------------------------------------

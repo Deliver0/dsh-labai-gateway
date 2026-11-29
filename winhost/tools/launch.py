@@ -52,6 +52,18 @@ def health(port: int, timeout: float = 1.5) -> bool:
         return False
 
 
+def _proxy_args() -> list:
+    """默认不让 uvicorn 相信 X-Forwarded-For：局域网里谁都能伪造这个头。"""
+    try:
+        conf = json.loads((BASE / "config.json").read_text(encoding="utf-8"))
+    except Exception:
+        conf = {}
+    return ["--proxy-headers"] if conf.get("trust_proxy") else ["--no-proxy-headers"]
+
+
+PROXY_ARGS = _proxy_args()
+
+
 def main() -> int:
     if not PY.exists():
         box("实验室 AI 网关", "找不到 .venv\\Scripts\\python.exe\n\n"
@@ -83,7 +95,7 @@ def main() -> int:
         try:
             subprocess.Popen(
                 [str(PY), "-m", "uvicorn", "app:app", "--host", "0.0.0.0",
-                 "--port", str(port), "--log-level", "warning"],
+                 "--port", str(port), "--log-level", "warning"] + PROXY_ARGS,
                 cwd=str(BASE), creationflags=flags,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 stdin=subprocess.DEVNULL,

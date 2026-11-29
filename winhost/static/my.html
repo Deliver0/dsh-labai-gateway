@@ -57,6 +57,7 @@
   .msg.show { display: block; }
   .msg.bad { background: #fff1f2; color: #be123c; }
   .msg.ok { background: #ecfdf5; color: #047857; }
+  .msg.warn { background: #fffbeb; color: #b45309; }
   .foot-note { margin-top: 18px; font-size: 12px; color: var(--faint); line-height: 1.65; }
 
   /* ---------- 顶栏 ---------- */
@@ -352,7 +353,15 @@ async function submitAuth() {
       { email: email, password: pw });
     await load();
   } catch (e) {
-    showAuthMsg(e.message, 'bad');
+    // 「还没设过密码」其实不算错 —— 只是走错页签了。直接切到「首次注册」，
+    // 邮箱留着不用重打。这一条以前混在「没有这个账号」里，用户只能自己猜。
+    if (e.status === 404 && e.message.indexOf('还没设过密码') >= 0) {
+      setMode('register');
+      $('#email').value = email;
+      showAuthMsg(e.message, 'warn');
+    } else {
+      showAuthMsg(e.message, 'bad');
+    }
   } finally {
     btn.disabled = false;
     btn.textContent = MODE === 'login' ? '登录' : '注册并进入';
