@@ -195,6 +195,10 @@ curl -b jar.txt http://127.0.0.1:8800/gw/api/my/usage
 | 每人每月多少 tokens | 默认不限 | 管理页按人设（可选） |
 | 全组每月多少 tokens | `monthly_tokens`，默认 **0 = 不限** | `config.json`（想兜底再填数字） |
 
+**给某个人不限额**：管理页 `③` 点他那行「改」，金额填 **`-1`**（填 `0` 也一样），保存后
+额度列直接显示「不限」。`-1` 是更直观的写法，填 `-2` 之类的负数会被拒绝。
+`config.json` 里的 `monthly_cost` 同理，填 `-1` 就是全组默认不限额。
+
 全组 tokens 兜底默认是关的：一个人把全组额度烧穿，不该连累别人一起停。真要兜底就在
 `config.json` 里填个数字（比如 `60000000`）。**注意这是全组共享的一道闸，撞线了所有人都用不了**，
 包括没花过钱的人 —— 这就是默认关掉它的原因。
@@ -462,6 +466,13 @@ node test/setup-cases.mjs
 # -> 用量字段（额度/重置时间/每日明细）-> 改密码 -> 退出 -> 未登录拦截。
 # 会建一个临时成员，跑完删干净。
 .\.venv\Scripts\python.exe e2e_portal.py
+```
+
+```powershell
+# 12 项：额度语义。验证 -1 / 0 都表示不限（本月已花超上限也不拦）、真上限照样拦、
+# null 回落到 config 默认。直接调内部函数，不走网络、不花钱。
+# 会临时改 test@lab.local 的额度，跑完恢复原值。
+.\.venv\Scripts\python.exe tools\check_limits.py
 ```
 
 ```powershell

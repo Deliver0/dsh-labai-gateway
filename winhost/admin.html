@@ -300,12 +300,12 @@
     <h3>每月额度 · <span id="limitWho"></span></h3>
     <p class="hint">留空表示不单独限制。改完立刻生效，对方不用重新登录。</p>
     <label>每月最多花多少钱（元）</label>
-    <input type="number" id="limitMonthly" min="0" step="10" placeholder="留空 = 跟随默认">
-    <div class="sub">留空用全组默认 <b id="limitDefault">—</b>；填 <code>0</code> 表示不限。
+    <input type="number" id="limitMonthly" min="-1" step="10" placeholder="留空 = 跟随默认">
+    <div class="sub">留空用全组默认 <b id="limitDefault">—</b>；填 <code>-1</code>（或 <code>0</code>）表示不限。
       按各模型单价估算，和页面上显示的「¥」是同一套口径。月初自动清零。</div>
     <label>每月最多多少 tokens（可选）</label>
-    <input type="number" id="limitTokens" min="0" step="1000" placeholder="留空 = 不限">
-    <div class="sub">只给个人加一道保险；全组本月总上限照样生效。</div>
+    <input type="number" id="limitTokens" min="-1" step="1000" placeholder="留空 = 不限">
+    <div class="sub">只给个人加一道保险；全组本月总上限照样生效。填 <code>-1</code> 也表示不限。</div>
     <div class="modal-acts">
       <button class="btn ghost" onclick="closeLimit()">取消</button>
       <button class="btn" onclick="saveLimit()">保存</button>
@@ -996,7 +996,7 @@ function limitCell(m) {
   const cap = Number(m.monthly_cap || 0);
   const spent = Number((m.month && m.month.cost) || 0);
   let txt, tag;
-  if (cap === 0) {
+  if (cap <= 0) {          // 0 和 -1 都是「不限」
     txt = '不限';
     tag = '';
   } else {
@@ -1140,8 +1140,10 @@ function openLimit(email) {
   if (!m) return;
   _limitEmail = email;
   document.getElementById('limitWho').textContent = m.name + '（' + email + '）';
-  const def = (S.data.summary && S.data.summary.monthly_cost) || m.monthly_cap;
-  document.getElementById('limitDefault').textContent = money(def) + '/月';
+  // 全组默认额度：0 / -1 都表示不限，别显示成 ¥-1.00
+  const rawDef = (S.data && S.data.summary) ? S.data.summary.monthly_cost : m.monthly_cap;
+  const def = Number(rawDef == null ? 0 : rawDef);
+  document.getElementById('limitDefault').textContent = def > 0 ? money(def) + '/月' : '不限';
   document.getElementById('limitMonthly').value =
     (m.monthly_cost === null || m.monthly_cost === undefined) ? '' : String(m.monthly_cost);
   document.getElementById('limitTokens').value =
@@ -1155,13 +1157,16 @@ function closeLimit() {
   _limitEmail = '';
 }
 
-/** 空 = null（不单独设）。金额允许两位小数，tokens 必须是整数。 */
+/** 空 = null（不单独设）；-1 = 不限。金额允许两位小数，tokens 必须是整数。 */
 function limitValue(id, label, allowDecimal) {
   const raw = document.getElementById(id).value.trim();
   if (raw === '') return null;
+  if (raw === '-1') return -1;      // -1 是「不限」的约定写法，不走数字正则
   const ok = allowDecimal ? /^\d+(\.\d{1,2})?$/.test(raw) : /^\d+$/.test(raw);
   if (!ok) {
-    throw new Error(label + (allowDecimal ? '只能填非负数字，最多两位小数' : '只能填非负整数'));
+    throw new Error(label + (allowDecimal
+      ? '只能填非负数字（最多两位小数），或填 -1 表示不限'
+      : '只能填非负整数，或填 -1 表示不限'));
   }
   return Number(raw);
 }

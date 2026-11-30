@@ -18,7 +18,7 @@
   ],
   "default_model": "deepseek-flash",
 
-  "_monthly_cost": "每人每月最多花多少钱（元）。0 = 不限。可以按人单独改，见 ADMIN.md。",
+  "_monthly_cost": "每人每月最多花多少钱（元）。0 或 -1 = 不限（-1 更直观）。可以按人单独改，见 ADMIN.md。",
   "monthly_cost": 60.0,
   "_monthly_tokens": "全组每月 token 兜底上限。0 = 不限（默认）。撞线了全组一起停，连没花过钱的人也用不了，所以默认关；真要兜底再填数字。",
   "monthly_tokens": 0,

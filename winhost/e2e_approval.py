@@ -155,6 +155,17 @@ def main():
     check("用量能按人查到", st == 200 and calls >= 1,
           f"http={st} total.calls={calls}")
 
+    # 12. 额度 -1 = 不限（语义细节由 tools/check_limits.py 覆盖，这里只验接口放行）
+    st, d = call("/gw/api/admin/members/limit", "POST",
+                 {"email": EMAIL, "monthly_cost": -1}, admin=True)
+    check("-1 被接受，cap 原样返回", st == 200 and d.get("monthly_cap") == -1,
+          f"http={st} cap={d.get('monthly_cap')}")
+    st, d = call("/gw/api/admin/members/limit", "POST",
+                 {"email": EMAIL, "monthly_cost": -2}, admin=True)
+    check("-2 被拒绝（只认 -1）", st == 400, f"http={st}")
+    call("/gw/api/admin/members/limit", "POST",
+         {"email": EMAIL, "monthly_cost": None, "monthly_tokens": None}, admin=True)
+
     print(f"\n=== 结果：{passed} 通过 / {failed} 失败 ===\n")
     return failed
 

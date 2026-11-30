@@ -121,8 +121,10 @@ if not CONF["admin_token"] or len(CONF["admin_token"]) < 16:
     raise SystemExit("config.json 里的 admin_token 缺失或太短，请重跑 setup.ps1")
 
 if _MIGRATED_FROM_DAILY is not None:
+    _cap = float(CONF["monthly_cost"])
+    _cap_txt = "不限" if _cap <= 0 else f"¥{_cap:.2f}"
     print(f"[config] 老的 daily_cost={_MIGRATED_FROM_DAILY} 元/天 已不生效，"
-          f"现在按每人每月 ¥{CONF['monthly_cost']:.2f} 算；"
+          f"现在按每人每月 {_cap_txt} 算；"
           "需要例外就到管理页「每月额度」按人改。", flush=True)
 
 COOKIE_NAME = "lab_token"
@@ -242,8 +244,8 @@ def _migrate() -> None:
             "approved_at": "TEXT",
             "note": "TEXT",              # 管理员备注 / 拒绝原因
             # 单独给这个人设的额度。NULL = 不单独设：
-            #   monthly_cost   跟随 config.monthly_cost（每人每月多少元）；0 = 不限
-            #   monthly_tokens 个人每月 token 上限，NULL = 不限
+            #   monthly_cost   跟随 config.monthly_cost（每人每月多少元）；0 或 -1 = 不限
+            #   monthly_tokens 个人每月 token 上限，NULL / 0 / -1 = 不限
             "monthly_cost": "REAL",
             "monthly_tokens": "INTEGER",
             # 历史遗留，代码里一律不读，只保留列以免动老库：
@@ -1348,8 +1350,9 @@ def del_conversation(cid: str, request: Request):
 # 聊天（流式转发）
 # ---------------------------------------------------------------------------
 def effective_limits(member_id: str) -> tuple[float, int]:
-    """这个人实际生效的额度，返回 (每月最多花多少元, 每月多少 tokens)。0 表示不限。
+    """这个人实际生效的额度，返回 (每月最多花多少元, 每月多少 tokens)。
 
+    「不限」的写法：0 或 -1（-1 是管理页更直观的写法，两个都认）。
     优先用 members 表里单独设的值，没设就回落到 config.json：
       monthly_cost   没设 → config.monthly_cost（每人每月多少元）
       monthly_tokens 没设 → 0（个人不限，只受全组总上限约束）
@@ -1373,6 +1376,7 @@ def quota_error(member_id: str) -> str | None:
     """
     cost_cap, member_token_cap = effective_limits(member_id)
     with closing(db()) as c:
+        # 只有 >0 才是真上限；0 和 -1 都表示不限，直接跳过这一档
         if cost_cap > 0:
             # 本月花了多少钱：复用表格那套按模型分别计价的算法，口径和页面上完全一致
             spent = _usage_block(c, member_id, month_window())["cost"]
@@ -2773,8 +2777,8 @@ def set_member_status(body: MemberStatusIn, x_admin_token: str = Header(default=
 
 class MemberLimitIn(BaseModel):
     email: str
-    monthly_cost: float | None = None   # 元/月。null = 跟随 config 默认；0 = 不限
-    monthly_tokens: int | None = None   # null / 0 = 个人不限；>0 = tokens/月
+    monthly_cost: float | None = None   # 元/月。null = 跟随 config 默认；0 或 -1 = 不限
+    monthly_tokens: int | None = None   # null / 0 / -1 = 个人不限；>0 = tokens/月
 
 @app.post("/gw/api/admin/balance/refresh")
 def refresh_balance(x_admin_token: str = Header(default="")):
@@ -2801,8 +2805,11 @@ def set_member_limit(body: MemberLimitIn, x_admin_token: str = Header(default=""
     def _check(v: float | int | None, label: str, upper: float) -> float | int | None:
         if v is None:
             return None
+        # -1 是「不限」的约定写法。允许负数只放这一个值，-2 之类照样拒绝。
+        if v == -1:
+            return -1
         if v < 0:
-            raise HTTPException(status_code=400, detail=f"{label}不能是负数")
+            raise HTTPException(status_code=400, detail=f"{label}不能是负数（填 -1 表示不限）")
         if v > upper:
             raise HTTPException(status_code=400, detail=f"{label}太大了，最多 {upper:,.2f}")
         return v
@@ -2826,13 +2833,13 @@ def set_member_limit(body: MemberLimitIn, x_admin_token: str = Header(default=""
         spent_month = _usage_block(c, m["id"], month_window())["cost"]
 
     eff_cost, eff_month = effective_limits(m["id"])
-    if eff_cost == 0:
-        cost_txt = "每月不限"
+    if eff_cost <= 0:           # -1 和 0 都是不限
+        cost_txt = "金额不限"
     elif cost is None:
         cost_txt = f"每月跟随默认 ¥{eff_cost:.2f}"
     else:
         cost_txt = f"每月 ¥{eff_cost:.2f}"
-    month_txt = "每月不限" if eff_month == 0 else f"每月 {eff_month:,} tokens"
+    month_txt = "tokens 不限" if eff_month <= 0 else f"每月 {eff_month:,} tokens"
 
     # 这个人本月已经撞线、但刚被放宽 → 明说一句，省得他以为还要等下个月
     note = f"已设为{cost_txt}、{month_txt}"
