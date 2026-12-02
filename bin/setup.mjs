@@ -200,12 +200,32 @@ function patchPackageJson(remove = false) {
  */
 function providerLines(indent) {
   const p = ' '.repeat(indent);
+
+  // 思考档位：off 一定要映射成 null。pi-ai 靠 thinkingLevelMap.off !== null
+  // 判断「这个模型能不能彻底关掉思考」，写成别的值它就永远发 thinking:{type:enabled}。
+  // low/high/max 正好对上上游真认的三个值，中间的 minimal/medium/xhigh 由
+  // pi-ai 的默认映射表折叠（minimal→low、medium→high、xhigh→high），不用重复配。
+  // 注意这里必须带满缩进：调用方会原样把这些行塞进 YAML。
+  const efforts = (q) => [
+    `${q}reasoningEfforts:`,
+    `${q}  off: null`,
+    `${q}  low: low`,
+    `${q}  high: high`,
+    `${q}  max: max`,
+  ];
+
   return [
     `${p}${PROVIDER_KEY}:`,
     `${p}  displayName: ${LABEL}`,
     `${p}  api: openai-completions`,
     `${p}  baseURL: ${PROXY_URL}/v1`,
     `${p}  apiKeyEnv: ${CRED_NAME}`,
+    // baseURL 是 127.0.0.1，不含 "deepseek.com"，pi-ai 的 isDeepSeek 判定为假，
+    // thinkingFormat 会落到 "openai" 分支 —— 那个分支只会发 reasoning_effort，
+    // 发不出 thinking:{type:disabled}，结果就是「思考永远关不掉」。
+    // 显式声明成 deepseek 才会走 DeepSeek 专有分支。
+    `${p}  compat:`,
+    `${p}    thinkingFormat: deepseek`,
     // 模型直接写死在配置里：pi-ai 不会去网关拉 /v1/models，
     // DSH 冷启动时代理还没监听也照样有模型可选。
     `${p}  models:`,
@@ -213,10 +233,17 @@ function providerLines(indent) {
     `${p}      name: DeepSeek Flash`,
     `${p}      contextWindow: 128000`,
     `${p}      maxTokens: 8192`,
+    // flash 是唯一支持图像理解的模型，input 不写的话 DSH 只按纯文本处理，
+    // 粘贴图片会被前端直接拦掉（declaredInput 缺省回落到 ["text"]）。
+    `${p}      input: [text, image]`,
+    ...efforts(`${p}      `).map((l) => `${p}      ${l.slice(p.length + 6)}`),
     `${p}    - id: deepseek-v4-pro`,
     `${p}      name: DeepSeek V4 Pro`,
     `${p}      contextWindow: 128000`,
     `${p}      maxTokens: 8192`,
+    // v4-pro 不支持看图（官方定价页写的是「不支持」），别给它加 input: image，
+    // 否则前端会放行图片、请求打到上游才 400。
+    ...efforts(`${p}      `).map((l) => `${p}      ${l.slice(p.length + 6)}`),
   ];
 }
 

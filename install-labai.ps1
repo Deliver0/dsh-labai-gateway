@@ -65,6 +65,7 @@ function Bad($msg)  { Say "  [X]  $msg" "Red" }
 
 function Read-TextFile($path) {
     # 保留原来的换行风格，避免整文件被重写后 diff 一片红
+    if (-not (Test-Path $path)) { return @{ Text = ""; Bom = $false } }
     $bytes = [System.IO.File]::ReadAllBytes($path)
     $hasBom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
     $text = [System.Text.Encoding]::UTF8.GetString($bytes)
@@ -198,15 +199,36 @@ $MARK_BEGIN
         baseURL: $baseUrl
         headers:
           Authorization: "Bearer $apiKey"
+        # baseURL 是本机代理，不含 deepseek.com，pi-ai 的 isDeepSeek 判定为假，
+        # thinkingFormat 会落到 openai 分支 -- 那个分支发不出 thinking:{type:disabled}，
+        # 结果就是「思考永远关不掉」。显式声明成 deepseek 才走 DeepSeek 专有分支。
+        compat:
+          thinkingFormat: deepseek
         models:
           - id: deepseek-flash
             name: DeepSeek Flash
             contextWindow: 128000
             maxTokens: 8192
+            # 只有 flash 支持看图。不写 input 的话 DSH 按纯文本处理，粘贴图片会被拦掉。
+            input: [text, image]
+            # off 必须映射成 null：pi-ai 靠 map.off !== null 判断能不能彻底关思考，
+            # 写成别的值它就永远发 enabled。off: null 会从 map 里省略，pi-ai 读到
+            # 「缺失」即视为支持，从而发出 thinking:{type:disabled}。
+            reasoningEfforts:
+              off: null
+              low: low
+              high: high
+              max: max
           - id: deepseek-v4-pro
             name: DeepSeek V4 Pro
             contextWindow: 128000
             maxTokens: 8192
+            # v4-pro 不支持看图，别加 input: image（加了前端放行、上游才 400）。
+            reasoningEfforts:
+              off: null
+              low: low
+              high: high
+              max: max
 $MARK_END
 "@
 }
@@ -215,38 +237,123 @@ function Update-Cordis([string]$path, [string]$block, [switch]$Remove) {
     $file = Read-TextFile $path
     $text = $file.Text
     $nl = if ($text -match "`r`n") { "`r`n" } else { "`n" }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($l in ($text -split "?`n")) { $lines.Add($l) }
 
-    # 先把上次写的块整段拿掉
-    $pattern = [regex]::Escape($MARK_BEGIN) + ".*?" + [regex]::Escape($MARK_END)
-    $had = [regex]::IsMatch($text, $pattern, "Singleline")
-    if ($had) {
-        $text = [regex]::Replace($text, $pattern, "", "Singleline")
-        # 顺手收掉留下的连续空行
-        $text = [regex]::Replace($text, "(\r?\n){3,}", "$nl$nl")
+    # 1) 先摘掉上次写的整段标记块（卸载 / 重装都走这里）
+    #    用 while 循环：老版本脚本曾经因为正则被写坏而重复追加过，
+    #    磁盘上可能同时存在好几个标记块。一次全清掉才算幂等。
+    $had = $false
+    while ($true) {
+        $b = -1; $e = -1
+        for ($k = 0; $k -lt $lines.Count; $k++) {
+            if ($b -lt 0 -and $lines[$k].Trim() -eq $MARK_BEGIN) { $b = $k; continue }
+            if ($b -ge 0 -and $lines[$k].Trim() -eq $MARK_END) { $e = $k; break }
+        }
+        if ($b -lt 0 -or $e -le $b) { break }
+        $had = $true
+        $lines.RemoveRange($b, $e - $b + 1)
+        # 收掉留下的连续空行
+        for ($k = $lines.Count - 1; $k -ge 1; $k--) {
+            if ($lines[$k].Trim().Length -eq 0 -and $lines[$k - 1].Trim().Length -eq 0) { $lines.RemoveAt($k) }
+        }
     }
 
     if ($Remove) {
-        Write-TextFile $path $text $file.Bom
+        Write-TextFile $path ($lines -join $nl) $file.Bom
         return $had
     }
 
-    # 已经有别人的 llm-pi-ai 段：不硬插，免得把人家配好的 providers 覆盖掉
-    $hasOther = [regex]::IsMatch($text, "(?m)^- id:\s*llm-pi-ai\s*$")
-    if ($hasOther) {
-        throw "你的 cordis.patch.yml 里已经有一段 llm-pi-ai 配置（可能是你自己配的中转站）。`n" +
-              "为了不覆盖它，脚本没有动它。请把下面这段手工加进它的 providers 下面：`n`n" +
-              $block
+    # 2) 用户自己已经有 llm-pi-ai 段：不能另起一个同 id 的补丁条目
+    #    （DSH 会当成两个同名插件），要把 lab436 并进它的 providers 下面。
+    $pi = -1
+    for ($k = 0; $k -lt $lines.Count; $k++) {
+        if ($lines[$k] -match "^- id:\s*llm-pi-ai\s*$") { $pi = $k; break }
+    }
+    if ($pi -ge 0) {
+        # 用户段的作用范围：到下一个顶层 "- " 为止
+        $end = $lines.Count
+        for ($k = $pi + 1; $k -lt $lines.Count; $k++) {
+            if ($lines[$k] -match "^- ") { $end = $k; break }
+        }
+
+        # 2a) 我们上次埋进去的 lab436 先整段删掉
+        $labIdx = -1; $labIndent = 0
+        for ($k = $pi; $k -lt $end; $k++) {
+            $m = [regex]::Match($lines[$k], "^(?<ind>[ ]+)lab436:\s*$")
+            if ($m.Success) { $labIdx = $k; $labIndent = $m.Groups["ind"].Value.Length; break }
+        }
+        if ($labIdx -ge 0) {
+            $stop = $end
+            for ($k = $labIdx + 1; $k -lt $end; $k++) {
+                if ($lines[$k].Trim().Length -eq 0) { continue }
+                $lead = $lines[$k].Length - $lines[$k].TrimStart(" ").Length
+                if ($lead -le $labIndent) { $stop = $k; break }
+            }
+            $lines.RemoveRange($labIdx, $stop - $labIdx)
+            $end = $lines.Count
+            for ($k = $pi + 1; $k -lt $lines.Count; $k++) {
+                if ($lines[$k] -match "^- ") { $end = $k; break }
+            }
+            Say "  发现上次装的 lab436，已移除旧版" "Gray"
+        }
+
+        # 2b) 找 providers: 那一行
+        $provIdx = -1; $provIndent = 0
+        for ($k = $pi; $k -lt $end; $k++) {
+            $m = [regex]::Match($lines[$k], "^(?<ind>[ ]+)providers:\s*$")
+            if ($m.Success) { $provIdx = $k; $provIndent = $m.Groups["ind"].Value.Length; break }
+        }
+        if ($provIdx -lt 0) {
+            throw "你的 cordis.patch.yml 里已经有 llm-pi-ai 段，但它下面没有 providers，脚本不敢自动改。`n" +
+                  "请手动把下面这段加进去：`n`n" + $block
+        }
+
+        # 2c) 从 block 里抠出 lab436 的子块（去掉标记行与顶层包装）
+        #     注意：要按「相对 providers: 的缩进」重排。block 里 lab436 顶格写在
+        #     providers 下（相对深度 1，即 2 空格），这里算出自顶格的绝对缩进，
+        #     再给每一行补上「相对 providers 的层级」。providers 的子项绝对缩进
+        #     是 $provIndent + 2，而 block 里 lab436 自身后面是 2 空格层级，
+        #     所以整块要整体右移 ($provIndent) 个空格，而不是 (provIndent + 2)。
+        $provPat = '(?ms)^[ ]+lab436:.*?(?=' + [regex]::Escape($MARK_END) + ')'
+        $newProv = [regex]::Match($block, $provPat)
+        if (-not $newProv.Success) { throw "内部错误：新配置里没有 lab436" }
+        $rawLines = @()
+        foreach ($sl in (($newProv.Value -replace "`r`n", "`n").TrimEnd() -split "`n")) {
+            $rawLines += $sl.TrimEnd()
+        }
+        # block 里 lab436 行自身的缩进
+        $srcIndent = $rawLines[0].Length - $rawLines[0].TrimStart(" ").Length
+        # 目标：lab436 行落在 $provIndent + 2
+        $delta = ($provIndent + 2) - $srcIndent
+        $insert = @()
+        foreach ($sl in $rawLines) {
+            if ($sl.Trim().Length -eq 0) { $insert += "" }
+            elseif ($delta -ge 0) { $insert += (" " * $delta) + $sl }
+            else {
+                $strip = [Math]::Min(-$delta, $sl.Length - $sl.TrimStart(" ").Length)
+                $insert += $sl.Substring($strip)
+            }
+        }
+
+        # 插在 providers 之后、它现有子项之前
+        $at = $provIdx + 1
+        $lines.InsertRange($at, [string[]]$insert)
+        Write-TextFile $path (($lines -join $nl).TrimEnd() + $nl) $file.Bom
+        Say "  已并入你原有的 llm-pi-ai 段" "Green"
+        return $true
     }
 
-    if ($text.Length -gt 0 -and -not $text.EndsWith($nl)) { $text += $nl }
-    $text += $nl + ($block -replace "`r?`n", $nl) + $nl
-    Write-TextFile $path $text $file.Bom
+    # 3) 干净配置：追加一条带标记的独立补丁条目
+    $body = ($block -replace "`r?`n", $nl).TrimEnd()
+    while ($lines.Count -gt 0 -and $lines[$lines.Count - 1].Trim().Length -eq 0) {
+        $lines.RemoveAt($lines.Count - 1)
+    }
+    if ($lines.Count -gt 0) { $lines.Add("") }
+    foreach ($bl in ($body -split "`n")) { $lines.Add($bl) }
+    Write-TextFile $path (($lines -join $nl) + $nl) $file.Bom
     return $true
 }
-
-# --------------------------------------------------------------------------
-# 报到：告诉网关「我这台机器装好了」
-# --------------------------------------------------------------------------
 function Report-Claim([string]$ip, [string]$apiKey, [int]$port = 8800) {
     try {
         $device = "$($env:COMPUTERNAME) / $([System.Environment]::OSVersion.VersionString)"
@@ -448,7 +555,12 @@ Say "  网关      $gw（端口 8800）"
 Say "  模型分组  Lab436 → DeepSeek Flash / DeepSeek V4 Pro"
 Say "  备份      $backup"
 Say ""
+Say "  这次一并装上的能力：" "White"
+Say "    · 思考档位  模型菜单里能看到 关 / 低 / 高 / 最高，选「关」就不算思考 token"
+Say "    · 看图      切到 DeepSeek Flash 后可以直接粘贴或拖入图片（V4 Pro 不支持）"
+Say ""
 Say "  下一步：打开 DSH，模型选择里挑「Lab436」，随便发一句话试试。" "White"
+Say "  已经开着 DSH 的话，关掉重开一次才会读到新配置。" "White"
 Say ""
 
 Report-Claim -ip $gw -apiKey $Key

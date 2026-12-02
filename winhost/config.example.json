@@ -1,5 +1,5 @@
 {
-  "_说明": "这是模板，不是运行用的配置。双击 install.bat 跑 setup.ps1 会自动生成 config.json（随机令牌 + 你的 Key）。只有想手改模型/单价/额度时才需要照这份抄。",
+  "_说明": "这是模板，不是运行用的配置。Windows 双击 install.bat（跑 setup.ps1），Linux/macOS 跑 bash install.sh，都会自动生成 config.json（随机令牌 + 你的 Key）。只有想手改模型/单价/额度时才需要照这份抄。",
 
   "port": 8800,
 

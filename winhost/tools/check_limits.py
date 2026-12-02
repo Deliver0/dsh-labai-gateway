@@ -17,6 +17,7 @@ import sqlite3
 import sys
 import time
 from contextlib import closing
+from datetime import datetime, timezone
 
 sys.path.insert(0, ".")
 
@@ -51,6 +52,41 @@ def set_cost(member_id: str, value) -> None:
             last = exc
             time.sleep(0.6)
     raise last
+
+
+def _spent(member_id: str) -> float:
+    """该成员本月的估算费用（和页面上那个数同口径）。"""
+    with closing(app.db()) as c:
+        return app._usage_block(c, member_id, app.month_window())["cost"]
+
+
+def _seed_usage(member_id: str, yuan: float) -> int:
+    """插一条 usage，让该成员「本月已花」正好到 yuan。返回行 id 供清理。
+
+    不依赖账号真实有没有花过钱 —— 用例自己造前提，才不会被环境带偏。
+    按 flash 的未命中单价反推要多少 token；peak=1 走高峰价。
+    """
+    price = float(app.CONF["pricing"]["deepseek-flash"]["cache_miss"]["peak"])
+    tokens = max(1, int(yuan / price * 1_000_000))
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with closing(app.db()) as c:
+        c.execute("PRAGMA busy_timeout=5000")
+        cur = c.execute(
+            "INSERT INTO usage(member_id, device_id, ts, model, prompt_tokens,"
+            " completion_tokens, cache_hit_tokens, cache_miss_tokens, peak)"
+            " VALUES(?,?,?,?,?,?,?,?,?)",
+            (member_id, "check_limits", now, "deepseek-flash",
+             tokens, 0, 0, tokens, 1),
+        )
+        c.commit()
+        return int(cur.lastrowid)
+
+
+def _drop_usage(row_id: int) -> None:
+    with closing(app.db()) as c:
+        c.execute("PRAGMA busy_timeout=5000")
+        c.execute("DELETE FROM usage WHERE id = ?", (row_id,))
+        c.commit()
 
 
 def main() -> int:
@@ -96,17 +132,25 @@ def main() -> int:
         check("0 → 门户 remaining 为空", u.get("remaining") is None)
 
         # ---- 真上限：应当拦住 ----
-        tiny = round(spent / 2, 2) if spent >= 0.02 else 0.01
-        set_cost(mid, tiny)
-        cap, _ = app.effective_limits(mid)
-        blocked = app.quota_error(mid)
-        check("设成已花金额的一半 → 被拦", blocked is not None,
-              f"cap=¥{tiny} spent=¥{spent:.4f} msg={(blocked or '')[:24]}")
-        u = app._portal_usage(mid)
-        check("被拦时 remaining = 0", u.get("remaining") == 0, f"remaining={u.get('remaining')}")
-        # percent 不夹到 100 —— 前端自己 Math.min(...,100)。超了就该显示 >100，别悄悄抹平
-        check("被拦时 percent >= 100", (u.get("percent") or 0) >= 100,
-              f"percent={u.get('percent')}")
+        # 不能拿「本月已花」当基准：账号当月没花过钱时 spent=0，
+        # 「已花的一半」就等于 0.01，根本拦不住，用例会假失败。
+        # 这里自己插一条 usage 把已花金额造出来，测完删掉，不碰真实数据。
+        seeded = _seed_usage(mid, 1.00)
+        try:
+            spent_now = _spent(mid)
+            tiny = round(spent_now / 2, 2)
+            set_cost(mid, tiny)
+            cap, _ = app.effective_limits(mid)
+            blocked = app.quota_error(mid)
+            check("设成已花金额的一半 → 被拦", blocked is not None,
+                  f"cap=¥{tiny} spent=¥{spent_now:.4f} msg={(blocked or '')[:24]}")
+            u = app._portal_usage(mid)
+            check("被拦时 remaining = 0", u.get("remaining") == 0, f"remaining={u.get('remaining')}")
+            # percent 不夹到 100 —— 前端自己 Math.min(...,100)。超了就该显示 >100，别悄悄抹平
+            check("被拦时 percent >= 100", (u.get("percent") or 0) >= 100,
+                  f"percent={u.get('percent')}")
+        finally:
+            _drop_usage(seeded)
 
         # ---- null：回到 config 默认 ----
         set_cost(mid, None)

@@ -1,3 +1,15 @@
 # Windows 批处理必须是 CRLF + 纯 ASCII，行尾被改成 LF 会直接执行失败。
 # -text 让 git 原样保存字节，clone / 下载 ZIP / raw 下载都不会改行尾。
 *.bat -text
+
+# PowerShell 脚本同理，而且更脆：
+#   - install-labai.ps1 里 Build-Block 用 here-string 拼 YAML，靠 CRLF 分行；
+#   - Windows PowerShell 5.1 读无 BOM 的 UTF-8 会按 GBK 解析，中文注释全变乱码；
+#   - 它自己会判重写回时保留原换行风格，前提是进来的时候没被 git 改过。
+# 所以字节级原样往返，git 不要碰。
+*.ps1 -text
+*.psm1 -text
+
+# Linux/macOS 侧的 shell 脚本反过来：必须 LF，带 CRLF 会 `$'\r': command not found`。
+# eol=lf 保证不管谁在哪台机器上 checkout，拿到的都是 LF。
+*.sh text eol=lf

@@ -73,6 +73,21 @@ cd winhost
 | `deepseek-flash` | 0.04 / 0.02 | 2.0 / 1.0 | 8.0 / 4.0 |
 | `deepseek-v4-pro` | 0.30 / 0.15 | 9.0 / 4.5 | 27.0 / 13.5 |
 
+两个模型能力不一样，插件里的声明也跟着分开：
+
+| | 看图 | 思考档位 |
+| --- | --- | --- |
+| `deepseek-flash` | **支持** | 关 / 低 / 高 / 最高 |
+| `deepseek-v4-pro` | 不支持 | 关 / 低 / 高 / 最高 |
+
+- **只有 `deepseek-flash` 能看图**。给 v4-pro 加 `input: [text, image]` 会让界面放行图片，
+  请求打到上游才报错，所以刻意没加。同学要传图，先在模型选择里切到 Flash。
+- **思考是默认开着的**，档位在输入框旁边的模型菜单里选。选「关」上游就真的不算了
+  （`reasoning_tokens` 归零），不是省个界面开关。旧版插件没写这几个字段，
+  选项里只有两个模型、没有档位；升级后重跑一次安装即可。
+- 思考开着的时候，`temperature` / `presence_penalty` / `frequency_penalty` 不生效 ——
+  这是上游的行为，不是网关丢参数。
+
 每格是「高峰价 / 空闲价」。**高峰**是北京时间周一至周五 9:00-12:00、14:00-18:00，
 其余时间（含整个周末）都算空闲，价格直接打五折。法定节假日官方也按空闲算，
 脚本判断不了，可以在 `config.json` 的 `holidays` 里补日期：
@@ -471,8 +486,15 @@ node test/setup-cases.mjs
 ```powershell
 # 12 项：额度语义。验证 -1 / 0 都表示不限（本月已花超上限也不拦）、真上限照样拦、
 # null 回落到 config 默认。直接调内部函数，不走网络、不花钱。
-# 会临时改 test@lab.local 的额度，跑完恢复原值。
+# 「真上限」那组会临时插一条 usage 把已花金额造到 ¥1，测完删掉 —— 所以不管这个账号
+# 当月有没有花过钱，结果都一样。
 .\.venv\Scripts\python.exe tools\check_limits.py
+```
+
+```bash
+# Linux / macOS 装之前跑这个：9 组只读检查（平台、Python 版本、venv 与依赖、配置完整性、
+# 目录可写、端口占用、服务管理器、防火墙、网关是否在跑）。全部 OK 再 install.sh。
+bash doctor.sh
 ```
 
 ```powershell
@@ -506,13 +528,13 @@ node winhost/tools/check_charts.mjs usage.json      # 用 /gw/api/admin/usage �
 
 ## 发版（改了插件代码才需要）
 
-索引源：`https://cdn.jsdelivr.net/gh/Deliver0/dsh-labai-gateway@v1.0.1/index.json`（`@main` 是滚动版，CDN 有数小时缓存）。jsDelivr 打不开时用 `https://raw.githubusercontent.com/Deliver0/dsh-labai-gateway/v1.0.1/index.json`。
+索引源：`https://cdn.jsdelivr.net/gh/Deliver0/dsh-labai-gateway@v1.3.0/index.json`（`@main` 是滚动版，CDN 有数小时缓存）。jsDelivr 打不开时用 `https://raw.githubusercontent.com/Deliver0/dsh-labai-gateway/v1.3.0/index.json`。
 
 DSH format-1 索引的 Git 源必须是 `source.type: "git"` + 规范 https URL + **40 位小写 commit SHA**，不能用 `"github"`、不能填分支名。所以发版是两步提交，避免「索引引用自己」：
 
 ```bash
 # 1. 先提交并 push 插件代码（别带 index.json）
-git add . && git reset -- index.json && git commit -m "release: v1.0.1" && git push
+git add . && git reset -- index.json && git commit -m "release: v1.3.0" && git push
 
 # 2. 把索引锁到第 1 步的提交，只提交索引
 node bin/update-index.mjs
@@ -522,6 +544,38 @@ git add index.json && git commit -m "chore: pin market index" && git push
 改版本号时同步 `package.json` 与 `index.json` 的 `version`。要进官方公共目录需向 `awesome-dsh-plugin/awesome-dsh-plugin` 提 PR，实验室内部用自定义索引源更合适。
 
 `.bat` 必须是纯 ASCII + CRLF，`.gitattributes` 里 `*.bat -text` 保证 Git 不改行尾。`.gitignore` 排除了 `config.json`、`.credentials.yaml`、`dsh.json` 等，**只发 `dsh-plugin/`，别把整个 `lab-ai-gateway/` 传上去**。
+
+### 发完版怎么让同学更新
+
+**改了模型声明（思考档位、看图、上下文长度这类）时尤其要注意：光推代码没用。**
+
+原因：`Lab436` 的模型声明是**写进每个同学本机**的
+`~/.dsh/profiles/desktop/cordis.patch.yml` 里的，不是你服务器上的配置。
+分支 ZIP 更新了，他们本机的 YAML 还是老的，除非重跑一次安装脚本。
+
+好消息是重跑完全无痛：
+
+| 让同学做什么 | 会怎样 |
+| --- | --- |
+| **双击 `修复连接.bat`**（推荐） | 从 GitHub 取最新代码 → 重新探测网关 → **复用已存的 Key**（不提示、不用打字）→ 重写配置块。全程无人值守 |
+| 双击 `一键安装.bat` | 同上，但会问一次 Key，**直接回车**就是沿用 |
+| 从 DSH 插件市场更新 | 只更新插件代码，**不会重写 `lab436` 的模型声明** —— 所以这个办法对本次改动无效 |
+
+`修复连接.bat` 之所以能当「更新」用：它内置 `Invoke-WebRequest` 拉
+`https://github.com/Deliver0/dsh-labai-gateway/archive/refs/heads/main.zip`，
+解压后取 `install-labai.ps1` 执行。所以永远是 main 分支最新版，不需要发 release、也不需要同学自己删旧的。
+
+配置写入是幂等的：`Update-Cordis` 先用正则把上次的 `BEGIN…END` 整段删掉再写新的，
+所以重跑不会重复、也不会破坏同学自己其它的 provider 配置。旧 Key 存在
+`%USERPROFILE%\.labai\dsh.json`（备份在同目录 `backups\`），`-Repair` 时直接读，不再询问。
+
+**唯一的坑**：同学如果开着 DSH，配置改了也要**重启 DSH 才生效**（配置是启动时读的）。
+所以通知里要写「跑完把 DSH 关掉重开」。
+
+可以发给同学的一句话：
+
+> 双击「修复连接.bat」（不用打字，看到 OK 就行），然后把 DSH 完全退出重开。
+> 这次多了两个功能：模型菜单里能选思考档位，切到 Flash 可以直接粘贴图片。
 
 ## 模型选择里找不到 Lab436 分组
 

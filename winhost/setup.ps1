@@ -91,12 +91,12 @@ if ($null -eq $conf) {
         deepseek_api_key = ""
         deepseek_base    = "https://api.deepseek.com"
         models           = @(
-            [PSCustomObject]@{ id = "deepseek-chat";     name = "DeepSeek Chat" },
-            [PSCustomObject]@{ id = "deepseek-reasoner"; name = "DeepSeek 推理" }
+            [PSCustomObject]@{ id = "deepseek-flash";   name = "DeepSeek Flash" },
+            [PSCustomObject]@{ id = "deepseek-v4-pro";  name = "DeepSeek V4 Pro" }
         )
-        default_model    = "deepseek-chat"
-        daily_messages   = 120
-        monthly_tokens   = 30000000
+        default_model    = "deepseek-flash"
+        monthly_cost     = 60.0
+        monthly_tokens   = 0
         token_ttl_hours  = 12
         cookie_secure    = $false
         invite_ttl_hours = 24
@@ -104,6 +104,23 @@ if ($null -eq $conf) {
         identity_mode    = "device"
         api_enabled      = $true
         api_require_ip   = $true
+        # 单价（元/百万 tokens，高峰 / 空闲）。没有这段就算不出钱，额度形同虚设。
+        pricing          = [PSCustomObject]@{
+            "deepseek-flash" = [PSCustomObject]@{
+                cache_hit  = [PSCustomObject]@{ peak = 0.04; offpeak = 0.02 }
+                cache_miss = [PSCustomObject]@{ peak = 2.0;  offpeak = 1.0 }
+                output     = [PSCustomObject]@{ peak = 8.0;  offpeak = 4.0 }
+            }
+            "deepseek-v4-pro" = [PSCustomObject]@{
+                cache_hit  = [PSCustomObject]@{ peak = 0.30; offpeak = 0.15 }
+                cache_miss = [PSCustomObject]@{ peak = 9.0;  offpeak = 4.5 }
+                output     = [PSCustomObject]@{ peak = 27.0; offpeak = 13.5 }
+            }
+        }
+        holidays         = @()
+        admin_allow_ips  = @("127.0.0.1", "::1")
+        trust_proxy      = $false
+        balance_watch_minutes = 5
     }
 }
 

@@ -4,3 +4,6 @@ pydantic==2.10.4
 PyJWT==2.10.1
 cryptography==44.0.0
 httpx==0.28.1
+# 可选：manage.py 用它跨平台找监听端口、优雅停进程。
+# 没装也能跑（Windows 退回 netstat/taskkill，Linux 退回 ss/kill）。
+psutil==6.1.1
