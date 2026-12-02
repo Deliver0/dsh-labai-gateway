@@ -26,7 +26,7 @@
       "title": "Deliver0/dsh-labai-gateway",
       "description": {
         "en": "Connect DSH to the lab AI gateway in one step: double-click on Windows, or run bash 一键安装.sh on Linux / macOS. Type your name and email, the admin approves, and the script writes the provider config for you. No plugin, no manual key exchange.",
-        "zh": "实验室 AI 网关接入。Windows 双击脚本，Linux / Mac 跑 bash 一键安装.sh，填姓名邮箱，管理员在管理页点一下通过就装好了 —— 不用装插件、不用先要 Key、不用自己填地址。网关换 IP 双击「一键更新」自动重找。管理员端（网关本体）在仓库的 winhost/ 目录。"
+        "zh": "实验室 AI 网关接入。Windows 双击脚本，Linux / Mac 跑 bash 一键安装.sh，填姓名邮箱，管理员在管理页点一下通过就装好了 —— 不用装插件、不用先要 Key、不用自己填地址。网关换 IP 双击 update.bat 自动重找。管理员端（网关本体）在仓库的 winhost/ 目录。"
       },
       "homepage": "https://github.com/Deliver0/dsh-labai-gateway",
       "repository": {

@@ -547,10 +547,10 @@ git add index.json && git commit -m "chore: pin market index" && git push
 
 ### README 里那个下载链接为什么走 Release 附件
 
-「一键更新.bat」的链接指向
+`update.bat` 的链接指向
 `https://github.com/Deliver0/dsh-labai-gateway/releases/latest/download/update.bat`。
 
-**不能用 `raw/main/一键更新.bat`**：GitHub raw 对 `.bat` 返回 `Content-Type: text/plain`，
+**不能用 `raw/main/update.bat`**：GitHub raw 对 `.bat` 返回 `Content-Type: text/plain`，
 浏览器会把源码直接铺满页面，同学以为点错了。Release 附件返回
 `Content-Disposition: attachment`，点一下才落盘。
 
@@ -558,8 +558,8 @@ git add index.json && git commit -m "chore: pin market index" && git push
 
 1. **每次发新 release 都要把 `update.bat` 传上去**，否则 `latest/download/` 404，
    README 里那条链接就废了。
-2. **附件名只能是 ASCII**。试过 `一键更新.bat`，GitHub 会静默改成 `default.bat`，
-   所以固定用 `update.bat`，下载下来的文件名也就是它（双击照样跑）。
+2. **附件名只能是 ASCII**。中文名传上去会被 GitHub 静默改成 `default.bat`，
+   所以脚本文件名直接就叫 `update.bat`，仓库、附件、下载后的文件名三处一致。
 
 `update.bat` 本身只是引导器——它去下 `main.zip` 取最新的 `install-labai.ps1`。
 所以只有改了引导逻辑（URL、提示文案）才需要重传，改 `install-labai.ps1` 不用。
@@ -577,12 +577,12 @@ git add index.json && git commit -m "chore: pin market index" && git push
 
 | 让同学做什么 | 会怎样 |
 | --- | --- |
-| **先完全退出 DSH，再双击 `一键更新.bat`**（推荐） | 从 GitHub 取最新代码 → 重新探测网关 → **复用已存的 Key**（不提示、不用打字）→ 重写配置块。全程无人值守 |
+| **先完全退出 DSH，再双击 `update.bat`**（推荐） | 从 GitHub 取最新代码 → 重新探测网关 → **复用已存的 Key**（不提示、不用打字）→ 重写配置块。全程无人值守 |
 | 先退出 DSH，双击 `一键安装.bat` | 同上，但会问一次 Key，**直接回车**就是沿用 |
 | Linux / Mac：`bash 一键安装.sh --repair` | 同一套逻辑，入口换成 bash，全程也不用打字 |
 | 从 DSH 插件市场更新 | 只更新插件代码，**不会重写 `lab436` 的模型声明** —— 所以这个办法对本次改动无效 |
 
-`一键更新.bat` 之所以能当「更新」用：它内置 `Invoke-WebRequest` 拉
+`update.bat` 之所以能当「更新」用：它内置 `Invoke-WebRequest` 拉
 `https://github.com/Deliver0/dsh-labai-gateway/archive/refs/heads/main.zip`，
 解压后取 `install-labai.ps1` 执行。所以永远是 main 分支最新版，不需要发 release、也不需要同学自己删旧的。
 
@@ -596,7 +596,7 @@ git add index.json && git commit -m "chore: pin market index" && git push
 
 可以发给同学的一句话：
 
-> 先把 DSH 完全退出（托盘图标右键 → 退出），再双击「一键更新.bat」，看到 Done 就把 DSH 重新打开。
+> 先把 DSH 完全退出（托盘图标右键 → 退出），再双击`update.bat`，看到 Done 就把 DSH 重新打开。
 > 这次多了两个功能：模型菜单里能选思考档位，切到 Flash 可以直接粘贴图片。
 
 ## 同学说连不上了 / 想卸载
@@ -606,7 +606,7 @@ README 里只留了「怎么装」和「更新了什么」，这两类问题改�
 ### 连不上了
 
 九成是网关换了 IP，或者他换了网。让同学**先把 DSH 完全退出**（托盘图标右键 → 退出），
-再双击 `一键更新.bat`（或 Linux/Mac 上跑 `bash 一键安装.sh --repair`）。
+再双击 `update.bat`（或 Linux/Mac 上跑 `bash 一键安装.sh --repair`）。
 它会重扫网关、把新地址写进配置，Key 用上次存的，不用重新申请。
 
 还不行就照屏幕上的报错对：
@@ -614,7 +614,7 @@ README 里只留了「怎么装」和「更新了什么」，这两类问题改�
 | 屏幕上写的 | 意思 | 怎么办 |
 | --- | --- | --- |
 | 找不到网关 | 没连校园网 / 网关那台机器没开 | 确认他连着校园网；再看网关服务在不在 |
-| 这个 Key 不允许从 x.x.x.x 使用 | IP 变了 | 让他再跑一次一键更新；还不行就重发一把 Key |
+| 这个 Key 不允许从 x.x.x.x 使用 | IP 变了 | 让他再跑一次 update.bat；还不行就重发一把 Key |
 | 当前请求的额度已用尽 | 本月花超了 | 管理面板里调高额度，或等下月 1 日 |
 | cordis.patch.yml 里已经有一段 llm-pi-ai | 他自己配过中转站 | 按屏幕提示手工加，或参考下面「模型选择里找不到 Lab436 分组」 |
 
