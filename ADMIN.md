@@ -579,6 +579,41 @@ git add index.json && git commit -m "chore: pin market index" && git push
 > 先把 DSH 完全退出（托盘图标右键 → 退出），再双击「一键更新.bat」，看到 Done 就把 DSH 重新打开。
 > 这次多了两个功能：模型菜单里能选思考档位，切到 Flash 可以直接粘贴图片。
 
+## 同学说连不上了 / 想卸载
+
+README 里只留了「怎么装」和「更新了什么」，这两类问题改成管理员按需回答。
+
+### 连不上了
+
+九成是网关换了 IP，或者他换了网。让同学**先把 DSH 完全退出**（托盘图标右键 → 退出），
+再双击 `一键更新.bat`（或 Linux/Mac 上跑 `bash 一键安装.sh --repair`）。
+它会重扫网关、把新地址写进配置，Key 用上次存的，不用重新申请。
+
+还不行就照屏幕上的报错对：
+
+| 屏幕上写的 | 意思 | 怎么办 |
+| --- | --- | --- |
+| 找不到网关 | 没连校园网 / 网关那台机器没开 | 确认他连着校园网；再看网关服务在不在 |
+| 这个 Key 不允许从 x.x.x.x 使用 | IP 变了 | 让他再跑一次一键更新；还不行就重发一把 Key |
+| 当前请求的额度已用尽 | 本月花超了 | 管理面板里调高额度，或等下月 1 日 |
+| cordis.patch.yml 里已经有一段 llm-pi-ai | 他自己配过中转站 | 按屏幕提示手工加，或参考下面「模型选择里找不到 Lab436 分组」 |
+
+最后一招：让他把 `一键安装.bat` 再跑一遍，问 Key 的时候直接回车沿用。
+
+### 想卸载
+
+只删脚本自己写的那一段，他自己的其它 provider 配置不动。
+
+**Windows**：在解压出来的文件夹里开 PowerShell，跑
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-labai.ps1 -Uninstall
+```
+
+**Linux / Mac**：在仓库目录里跑 `bash 一键安装.sh --uninstall`。
+
+跑完让他重启 DSH。
+
 ## 模型选择里找不到 Lab436 分组
 
 先看配置里 `lab436` 是挂在**哪个插件**下面的。
