@@ -77,7 +77,7 @@ bash 一键安装.sh
 
 **最近更新了三个功能**：[1. 思考档位能调（关 / 低 / 高 / 最高）](#1-可以调思考档位)、[2. `DeepSeek Flash` 能直接发图片](#2-可以发图片)、[3. Linux 和 Mac 电脑也能装了](#3-linux--mac-用户也可以使用)。
 
-**已经装过的（Windows）**：**先把 DSH 完全退出**——右下角托盘图标右键 →「退出」，任务管理器里也不该再有它。然后再点 [**一键更新.bat**](https://github.com/Deliver0/dsh-labai-gateway/raw/main/一键更新.bat) 下载、双击。**DSH 开着改配置不生效**，必须关掉跑。不用重新申请 Key，全程不用打字，看到 `Done` 就把 DSH 重新打开。
+**已经装过的（Windows）**：**先把 DSH 完全退出**——右下角托盘图标右键 →「退出」，任务管理器里也不该再有它。然后再点 [**一键更新.bat**](https://github.com/Deliver0/dsh-labai-gateway/releases/latest/download/update.bat) 下载（下载后的文件名是 `update.bat`，双击它就行）。**DSH 开着改配置不生效**，必须关掉跑。不用重新申请 Key，全程不用打字，看到 `Done` 就把 DSH 重新打开。
 
 **还没装的**：这条不用管，直接往下按五步走，装上的就是最新版。
 

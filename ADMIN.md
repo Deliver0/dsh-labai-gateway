@@ -528,7 +528,7 @@ node winhost/tools/check_charts.mjs usage.json      # 用 /gw/api/admin/usage �
 
 ## 发版（改了插件代码才需要）
 
-索引源：`https://cdn.jsdelivr.net/gh/Deliver0/dsh-labai-gateway@v1.3.0/index.json`（`@main` 是滚动版，CDN 有数小时缓存）。jsDelivr 打不开时用 `https://raw.githubusercontent.com/Deliver0/dsh-labai-gateway/v1.3.0/index.json`。
+索引源：`https://cdn.jsdelivr.net/gh/Deliver0/dsh-labai-gateway@v1.4.0/index.json`（`@main` 是滚动版，CDN 有数小时缓存）。jsDelivr 打不开时用 `https://raw.githubusercontent.com/Deliver0/dsh-labai-gateway/v1.4.0/index.json`。
 
 DSH format-1 索引的 Git 源必须是 `source.type: "git"` + 规范 https URL + **40 位小写 commit SHA**，不能用 `"github"`、不能填分支名。所以发版是两步提交，避免「索引引用自己」：
 
@@ -544,6 +544,26 @@ git add index.json && git commit -m "chore: pin market index" && git push
 改版本号时同步 `package.json` 与 `index.json` 的 `version`。要进官方公共目录需向 `awesome-dsh-plugin/awesome-dsh-plugin` 提 PR，实验室内部用自定义索引源更合适。
 
 `.bat` 必须是纯 ASCII + CRLF，`.gitattributes` 里 `*.bat -text` 保证 Git 不改行尾。`.gitignore` 排除了 `config.json`、`.credentials.yaml`、`dsh.json` 等，**只发 `dsh-plugin/`，别把整个 `lab-ai-gateway/` 传上去**。
+
+### README 里那个下载链接为什么走 Release 附件
+
+「一键更新.bat」的链接指向
+`https://github.com/Deliver0/dsh-labai-gateway/releases/latest/download/update.bat`。
+
+**不能用 `raw/main/一键更新.bat`**：GitHub raw 对 `.bat` 返回 `Content-Type: text/plain`，
+浏览器会把源码直接铺满页面，同学以为点错了。Release 附件返回
+`Content-Disposition: attachment`，点一下才落盘。
+
+两个必须记住的点：
+
+1. **每次发新 release 都要把 `update.bat` 传上去**，否则 `latest/download/` 404，
+   README 里那条链接就废了。
+2. **附件名只能是 ASCII**。试过 `一键更新.bat`，GitHub 会静默改成 `default.bat`，
+   所以固定用 `update.bat`，下载下来的文件名也就是它（双击照样跑）。
+
+`update.bat` 本身只是引导器——它去下 `main.zip` 取最新的 `install-labai.ps1`。
+所以只有改了引导逻辑（URL、提示文案）才需要重传，改 `install-labai.ps1` 不用。
+
 
 ### 发完版怎么让同学更新
 
