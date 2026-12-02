@@ -7,9 +7,10 @@ rem
 rem  Also: inside an if(...) block, an unescaped "(" or ")" in echo text ends
 rem  the block. Use ^( ^) or avoid parentheses entirely.
 rem
-rem  Standalone mode: if install-labai.ps1 is not sitting next to this file, pull
-rem  the repo ZIP from github.com and take the script out of it. raw.githubuser-
-rem  content.com is unreachable from the lab network, github.com is not.
+rem  ALWAYS re-fetch the installer. The old version reused install-labai.ps1
+rem  sitting next to this file, so the copy downloaded on the very first run
+rem  stayed there forever and every later "update" actually ran stale code.
+rem  That is exactly how a fixed v1.4.1 kept reporting v1.4.0.
 rem ---------------------------------------------------------------------------
 chcp 65001 >nul
 setlocal
@@ -39,16 +40,12 @@ if errorlevel 1 (
   exit /b 1
 )
 
-set "PS1=%~dp0install-labai.ps1"
-if exist "%PS1%" goto :haveps
+set "CACHE=%LOCALAPPDATA%\LabAI"
+if not exist "%CACHE%" mkdir "%CACHE%" >nul 2>nul
+set "PS1=%CACHE%\install-labai.ps1"
 
-echo   First run - fetching the installer from GitHub...
+echo   Fetching the latest installer from GitHub...
 echo.
-call :fetch "%PS1%"
-if exist "%PS1%" goto :haveps
-
-set "PS1=%LOCALAPPDATA%\LabAI\install-labai.ps1"
-if not exist "%LOCALAPPDATA%\LabAI" mkdir "%LOCALAPPDATA%\LabAI" >nul 2>nul
 call :fetch "%PS1%"
 if exist "%PS1%" goto :haveps
 
@@ -76,10 +73,13 @@ pause
 exit /b %RC%
 
 rem ---------------------------------------------------------------------------
-rem  :fetch <target> - materialise install-labai.ps1 at <target>
+rem  :fetch <target> - download install-labai.ps1 to <target>
+rem  Writes to <target>.new first and only swaps it in on success, so a failed
+rem  download still leaves the previous copy usable.
 rem ---------------------------------------------------------------------------
 :fetch
-if exist "%~1" del /f /q "%~1" >nul 2>nul
+set "NEW=%~1.new"
+if exist "%NEW%" del /f /q "%NEW%" >nul 2>nul
 set "ZIP=%TEMP%\labai-installer.zip"
 set "DIR=%TEMP%\labai-installer"
 if exist "%ZIP%" del /f /q "%ZIP%" >nul 2>nul
@@ -90,14 +90,16 @@ if not exist "%ZIP%" powershell -NoProfile -ExecutionPolicy Bypass -Command "try
 if not exist "%ZIP%" exit /b 1
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%DIR%' -Force } catch { }" >nul 2>nul
-for /r "%DIR%" %%F in (install-labai.ps1) do copy /y "%%F" "%~1" >nul 2>nul
+for /r "%DIR%" %%F in (install-labai.ps1) do copy /y "%%F" "%NEW%" >nul 2>nul
 
-if exist "%~1" for %%A in ("%~1") do if %%~zA GTR 5000 goto :fetchok
-if exist "%~1" del /f /q "%~1" >nul 2>nul
+if exist "%NEW%" for %%A in ("%NEW%") do if %%~zA GTR 5000 goto :fetchok
+if exist "%NEW%" del /f /q "%NEW%" >nul 2>nul
 if exist "%ZIP%" del /f /q "%ZIP%" >nul 2>nul
 if exist "%DIR%" rmdir /s /q "%DIR%" >nul 2>nul
 exit /b 1
+
 :fetchok
+move /y "%NEW%" "%~1" >nul 2>nul
 if exist "%ZIP%" del /f /q "%ZIP%" >nul 2>nul
 if exist "%DIR%" rmdir /s /q "%DIR%" >nul 2>nul
 exit /b 0
