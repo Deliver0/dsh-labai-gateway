@@ -2,23 +2,25 @@
 
 不要让 AI 配置！跟着教程自己一步一步完成！都不难。一定要用**实验室中自己的电脑**配置，完成教程后每人每月有 ¥60 的用量（每月 1 日 00:00 重置），且只能用配置的这台实验室的电脑，可以通过访问[网站](http://10.16.35.100:8800/my)查询额度用量。
 
-> **最近更新了三个功能**：思考档位能调（关 / 低 / 高 / 最高）、`DeepSeek Flash` 能直接发图片、管理员端支持 Linux。
-> **已经装过的**：下载后双击 `修复连接.bat`，看到 OK 就好了，不用重新申请 Key、不用打字。**装完要把 DSH 完全退出重开。**
-> **还没装的**：这条不用管，直接往下按五步走，装上的就是最新版。
+> **最近更新了三个功能**：思考档位能调（关 / 低 / 高 / 最高）、`DeepSeek Flash` 能直接发图片、**Linux 和 Mac 电脑也能装了**。
+> **已经装过的（Windows）**：**先把 DSH 完全退出**——右下角托盘图标右键 →「退出」，任务管理器里也不该再有它。然后再点 [**一键更新.bat**](https://github.com/Deliver0/dsh-labai-gateway/raw/main/一键更新.bat) 下载、双击。**DSH 开着改配置不生效**，必须关掉跑。不用重新申请 Key，全程不用打字，看到 `Done` 就把 DSH 重新打开。
+> **还没装的**：这条不用管，直接往下按五步走，装上的就是最新版。Linux / Mac 看[第 3 步的另一种做法](#linux-和-mac-电脑)。
 
 ## 第 1 步：装 DSH
 
-要求 Windows 10 / 11。已经装过就跳过这步。
+Windows 10 / 11、Linux（AppImage / DEB）、macOS（DMG）都行。已经装过就跳过这步。
 
-打开 <https://www.deepseek.com/harness/> 下载 Windows 版，装完**一定要先启动一次再关掉**，第一次使用的话用自己手机账号登录。
+打开 <https://www.deepseek.com/harness/> 下载对应平台的版本，装完**一定要先启动一次再关掉**，第一次使用的话用自己手机账号登录。
 
 > 网关只在校园网内可达。手机热点、家里宽带都不行。
 
 ## 第 2 步：完全退出 DSH
 
-托盘图标右键退出，任务管理器里也不该再有 DeepSeek Harness。
+托盘图标右键退出。Windows 的任务管理器、Mac 的「活动监视器」里也不该再有它。
 
 ## 第 3 步：下载并运行
+
+### Windows
 
 点这里 [**下载安装包**](https://github.com/Deliver0/dsh-labai-gateway/archive/refs/heads/main.zip)，解压，双击里面的 **`一键安装.bat`**。
 
@@ -33,6 +35,26 @@
 ```
 
 邮箱随便填一个能认出你的就行，组里别重名。学号邮箱、QQ 邮箱都行。
+
+### Linux 和 Mac 电脑
+
+DSH 有 Linux 版（AppImage / DEB）和 macOS 版（DMG），先去 <https://www.deepseek.com/harness/> 下对应平台的装上，**装完先启动一次再关掉**（这一步是为了让它把配置文件生成出来）。
+
+然后开一个终端，跑：
+
+```bash
+git clone https://github.com/Deliver0/dsh-labai-gateway.git
+cd dsh-labai-gateway
+bash 一键安装.sh
+```
+
+没有 `git` 就[下载整包](https://github.com/Deliver0/dsh-labai-gateway/archive/refs/heads/main.zip)解压，进目录跑 `bash 一键安装.sh`，一样。
+
+它会自己找网关，然后问你姓名和邮箱，后面和第 4、5 步完全一样。
+
+> **不用 `sudo`**，脚本只改你自己家目录里的 `~/.dsh`（或 `~/.dsh-desktop`），不碰系统目录。
+>
+> **以后更新**也是同一句 `bash 一键安装.sh`，它会认出装过、沿用上次的 Key，看到提示直接回车就行。想完全不用打字就加 `--repair`：`bash 一键安装.sh --repair`。
 
 ## 第 4 步：发申请码，等管理员回复
 
@@ -92,18 +114,20 @@ Lab436
 
 九成是网关换了 IP，或者你换了网。
 
-**先试这个**：[下载](https://github.com/Deliver0/dsh-labai-gateway/archive/refs/heads/main.zip) 并运行 `修复连接.bat`。
-它会重新找一遍网关、把新地址写进配置，Key 用上次存的，不用重新输入。看到「修好了」就重启 DSH。
+**先把 DSH 完全退出**（托盘图标右键 →「退出」），然后点 [**一键更新.bat**](https://github.com/Deliver0/dsh-labai-gateway/raw/main/一键更新.bat) 下载、双击。
+它会重新找一遍网关、把新地址写进配置，Key 用上次存的，不用重新输入。看到 `Done` 就把 DSH 重新打开。
 
-> **顺便升级插件**：`修复连接.bat` 也从 GitHub 取最新代码，所以它同时是「更新」。
-> 想拿到新功能（思考档位、看图）跑一次它就行，**不用重新申请 Key，也不用回答任何问题**。
+> **顺便升级**：`一键更新.bat` 每次都从 GitHub 取最新代码，所以它同时就是「更新」。
+> 想拿到新功能（思考档位、看图、Linux 支持）跑一次它就行，**不用重新申请 Key，也不用回答任何问题**。
+>
+> 点链接下不来（浏览器报错 / 页面 404）的话，用[整包](https://github.com/Deliver0/dsh-labai-gateway/archive/refs/heads/main.zip)代替：解压后双击里面的 `一键更新.bat`，效果一样。
 
 还不行，看屏幕上具体报什么错：
 
 | 屏幕上写的 | 意思 | 怎么办 |
 | --- | --- | --- |
 | 找不到网关 | 没连校园网 / 网关那台机器没开 | 确认连着校园网，问管理员网关开没开 |
-| 这个 Key 不允许从 x.x.x.x 使用 | 你的 IP 变了 | 再跑一次修复连接；还不行就让管理员重新发一把 |
+| 这个 Key 不允许从 x.x.x.x 使用 | 你的 IP 变了 | 再跑一次一键更新；还不行就让管理员重新发一把 |
 | 当前请求的额度已用尽 | 本月花超了 | 去「查自己花了多少」那个页面看还剩多少，找管理员调高额度，或者等下个月 |
 | 你的 cordis.patch.yml 里已经有一段 llm-pi-ai | 你自己配过中转站 | 按屏幕提示手工加一段，或者找管理员 |
 
@@ -113,19 +137,27 @@ Lab436
 
 ## 卸载
 
-在解压出来的文件夹里开 PowerShell（文件夹空白处右键 →「在终端中打开」），跑：
+它只会删掉自己写的那一段，你原来的配置不动。然后重启 DSH。
+
+**Windows** —— 在解压出来的文件夹里开 PowerShell（文件夹空白处右键 →「在终端中打开」），跑：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install-labai.ps1 -Uninstall
 ```
 
-它只会删掉自己写的那一段，你原来的配置不动。然后重启 DSH。
+**Linux / Mac** —— 在仓库目录里跑：
+
+```bash
+bash 一键安装.sh --uninstall
+```
 
 ## 仓库里有什么
 
 | 位置 | 给谁 | 内容 |
 | --- | --- | --- |
-| 根目录（`一键安装.bat`、`修复连接.bat`、`install-labai.ps1`） | **同学** | 装 DSH 用的脚本，跟着上面五步走就行 |
+| `一键安装.bat`、`install-labai.ps1` | **Windows 同学** | 装 DSH 用的脚本，跟着上面五步走就行 |
+| `一键安装.sh`、`install-labai.mjs` | **Linux / Mac 同学** | 同上，换成 bash 入口 |
+| `一键更新.bat` | **Windows 同学** | 已经装过的更新 / 换 IP 重连，双击就行 |
 | `winhost/` | **管理员** | 网关本体：转发、记账、额度、管理面板、学生查询页。自己搭一套才需要 |
 | `ADMIN.md` | **管理员** | 部署、发 Key、额度、对账、门户管理 |
 

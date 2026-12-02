@@ -14,18 +14,21 @@ rem ---------------------------------------------------------------------------
 chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
-title Lab AI Gateway - Repair or Update
+title Lab AI Gateway - Update
 
 set "REPO=Deliver0/dsh-labai-gateway"
 set "BRANCH=main"
 
 echo.
 echo ==================================================
-echo   Lost connection, or want the latest features?
+echo   Lab AI Gateway - Update
 echo ==================================================
 echo.
-echo   Reuses the key saved last time - nothing to type.
-echo   Already installed? This also updates it to the latest.
+echo   1. QUIT DSH FIRST. Tray icon -^> right click -^> Quit.
+echo      Config is only read at startup, so it will NOT
+echo      take effect while DSH is still running.
+echo   2. Then run this file. Nothing to type, no new key.
+echo   3. Start DSH again when it says Done.
 echo.
 
 where powershell >nul 2>&1
@@ -63,7 +66,7 @@ set "RC=%ERRORLEVEL%"
 
 echo.
 if "%RC%"=="0" (
-  echo Done. Restart DSH to take effect.
+  echo Done. Start DSH again to pick up the new config.
 ) else (
   echo [FAILED] Gateway not found.
   echo Check: on campus network? gateway machine powered on?

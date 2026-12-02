@@ -557,11 +557,12 @@ git add index.json && git commit -m "chore: pin market index" && git push
 
 | 让同学做什么 | 会怎样 |
 | --- | --- |
-| **双击 `修复连接.bat`**（推荐） | 从 GitHub 取最新代码 → 重新探测网关 → **复用已存的 Key**（不提示、不用打字）→ 重写配置块。全程无人值守 |
-| 双击 `一键安装.bat` | 同上，但会问一次 Key，**直接回车**就是沿用 |
+| **先完全退出 DSH，再双击 `一键更新.bat`**（推荐） | 从 GitHub 取最新代码 → 重新探测网关 → **复用已存的 Key**（不提示、不用打字）→ 重写配置块。全程无人值守 |
+| 先退出 DSH，双击 `一键安装.bat` | 同上，但会问一次 Key，**直接回车**就是沿用 |
+| Linux / Mac：`bash 一键安装.sh --repair` | 同一套逻辑，入口换成 bash，全程也不用打字 |
 | 从 DSH 插件市场更新 | 只更新插件代码，**不会重写 `lab436` 的模型声明** —— 所以这个办法对本次改动无效 |
 
-`修复连接.bat` 之所以能当「更新」用：它内置 `Invoke-WebRequest` 拉
+`一键更新.bat` 之所以能当「更新」用：它内置 `Invoke-WebRequest` 拉
 `https://github.com/Deliver0/dsh-labai-gateway/archive/refs/heads/main.zip`，
 解压后取 `install-labai.ps1` 执行。所以永远是 main 分支最新版，不需要发 release、也不需要同学自己删旧的。
 
@@ -569,12 +570,13 @@ git add index.json && git commit -m "chore: pin market index" && git push
 所以重跑不会重复、也不会破坏同学自己其它的 provider 配置。旧 Key 存在
 `%USERPROFILE%\.labai\dsh.json`（备份在同目录 `backups\`），`-Repair` 时直接读，不再询问。
 
-**唯一的坑**：同学如果开着 DSH，配置改了也要**重启 DSH 才生效**（配置是启动时读的）。
-所以通知里要写「跑完把 DSH 关掉重开」。
+**必须先关 DSH，这不是可选项**：配置只在 DSH **启动时读一次**。开着跑脚本也能写成功，
+但界面里还是老配置，同学会以为没生效、然后反复重跑。所以通知里要写成
+「先把 DSH 完全退出（托盘图标右键 → 退出），再双击，跑完重新打开」。
 
 可以发给同学的一句话：
 
-> 双击「修复连接.bat」（不用打字，看到 OK 就行），然后把 DSH 完全退出重开。
+> 先把 DSH 完全退出（托盘图标右键 → 退出），再双击「一键更新.bat」，看到 Done 就把 DSH 重新打开。
 > 这次多了两个功能：模型菜单里能选思考档位，切到 Flash 可以直接粘贴图片。
 
 ## 模型选择里找不到 Lab436 分组

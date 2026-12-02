@@ -13,3 +13,6 @@
 # Linux/macOS 侧的 shell 脚本反过来：必须 LF，带 CRLF 会 `$'\r': command not found`。
 # eol=lf 保证不管谁在哪台机器上 checkout，拿到的都是 LF。
 *.sh text eol=lf
+
+# Node 脚本同样按 LF 存，免得 Windows 上 checkout 成 CRLF 之后 shebang 失效。
+*.mjs text eol=lf
