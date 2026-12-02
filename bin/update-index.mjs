@@ -54,6 +54,15 @@ if (index.format !== 1 || !Array.isArray(index.plugins) || index.plugins.length 
   throw new Error('index.json 不是合法的 format-1 索引（缺少 plugins）');
 }
 
+// 版本号以 package.json 为准。以前这里只锁 SHA 不碰 version，
+// 结果 package.json 已经 1.3.0、索引里还写着 1.2.0，DSH 判定「没有新版本」不给更新。
+const pkgVersion = JSON.parse(
+  fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'),
+).version;
+if (!/^\d+\.\d+\.\d+/.test(pkgVersion || '')) {
+  throw new Error(`package.json 的 version 不合法：${pkgVersion}`);
+}
+
 for (const plugin of index.plugins) {
   plugin.homepage = url;
   plugin.repository = { url };
@@ -63,12 +72,14 @@ for (const plugin of index.plugins) {
   if (!Array.isArray(plugin.versions) || plugin.versions.length === 0) {
     throw new Error(`插件 ${plugin.name} 没有 versions`);
   }
-  for (const version of plugin.versions) {
-    version.source = { type: 'git', url, commit: sha };
-    version.publishTimestamp = publishedAt;
-  }
+  // 只维护一条 version 记录：内容恒等于「当前 HEAD 的代码」。
+  // 把 version 改对，而不是往数组里追加，避免历史上互相矛盾的记录堆积。
+  const latest = plugin.versions[plugin.versions.length - 1];
+  latest.version = pkgVersion;
+  latest.source = { type: 'git', url, commit: sha };
+  latest.publishTimestamp = publishedAt;
 }
 
 fs.writeFileSync(INDEX_PATH, `${JSON.stringify(index, null, 2)}\n`, 'utf8');
-console.log(`index.json 已锁定 ${url} @ ${sha.slice(0, 7)} (${new Date(publishedAt * 1000).toISOString()})`);
+console.log(`index.json 已锁定 ${url} @ ${sha.slice(0, 7)} v${pkgVersion} (${new Date(publishedAt * 1000).toISOString()})`);
 console.log('下一步只提交索引：git add index.json && git commit -m "chore: pin market index" && git push');
