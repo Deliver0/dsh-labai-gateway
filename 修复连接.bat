@@ -14,17 +14,18 @@ rem ---------------------------------------------------------------------------
 chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
-title Lab AI Gateway - Repair
+title Lab AI Gateway - Repair or Update
 
 set "REPO=Deliver0/dsh-labai-gateway"
 set "BRANCH=main"
 
 echo.
 echo ==================================================
-echo   Gateway changed IP? Run this to find it again.
+echo   Lost connection, or want the latest features?
 echo ==================================================
 echo.
 echo   Reuses the key saved last time - nothing to type.
+echo   Already installed? This also updates it to the latest.
 echo.
 
 where powershell >nul 2>&1
@@ -62,7 +63,7 @@ set "RC=%ERRORLEVEL%"
 
 echo.
 if "%RC%"=="0" (
-  echo Fixed. Restart DSH to take effect.
+  echo Done. Restart DSH to take effect.
 ) else (
   echo [FAILED] Gateway not found.
   echo Check: on campus network? gateway machine powered on?

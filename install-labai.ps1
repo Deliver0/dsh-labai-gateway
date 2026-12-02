@@ -55,6 +55,10 @@ $STATE_DIR  = Join-Path $env:USERPROFILE ".labai"
 $STATE_FILE = Join-Path $STATE_DIR "dsh.json"
 $LAB_ID     = "lab-ai-gateway-v1"
 
+# 写进配置块的版本号。有了它，重跑脚本才能分清「第一次装」和「升级」——
+# 第一次装没必要说"更新了什么"，升级才要说。
+$SCRIPT_VERSION = "1.3.1"
+
 # --------------------------------------------------------------------------
 # 小工具
 # --------------------------------------------------------------------------
@@ -186,6 +190,7 @@ function Find-Gateway([string]$hint) {
 function Build-Block([string]$baseUrl, [string]$apiKey) {
     return @"
 $MARK_BEGIN
+# 版本: $SCRIPT_VERSION
 # 这一段由一键安装脚本生成，别手改；要改就重新跑一次安装脚本。
 # 走 DSH 内置的 llm-pi-ai：一个实例能挂多个 provider，各自有 displayName，
 # 不注册新路由，所以不会和别的 provider 撞车。
@@ -231,6 +236,32 @@ $MARK_BEGIN
               max: max
 $MARK_END
 "@
+}
+
+# 读一下这台机器现在装的是哪个版本。
+# 只用来决定「说什么话」：第一次装就报"装好了"，装过就报"更新完成 旧 → 新"。
+# 判断依据有两条，任一条命中就算装过：
+#   1. 有本脚本写的 BEGIN 标记块（正常安装 / 升级路径）
+#   2. 有 lab436 这个 provider（并入用户自己 llm-pi-ai 段的路径，没有标记块）
+function Get-InstalledInfo([string]$path) {
+    $none = @{ Installed = $false; Version = $null }
+    if (-not (Test-Path $path)) { return $none }
+    $text = (Read-TextFile $path).Text
+    if ([string]::IsNullOrEmpty($text)) { return $none }
+
+    $hasBlock = $text.Contains($MARK_BEGIN)
+    $hasLab = [regex]::IsMatch($text, "(?m)^[ ]+lab436:\s*$")
+    if (-not $hasBlock -and -not $hasLab) { return $none }
+
+    $ver = $null
+    $m = [regex]::Match($text, "#\s*版本:\s*([0-9]+\.[0-9]+\.[0-9]+)")
+    if ($m.Success) { $ver = $m.Groups[1].Value }
+    return @{ Installed = $true; Version = $ver }
+}
+
+function Test-SameVersion($a, $b) {
+    if (-not $a -or -not $b) { return $false }
+    try { return ([version]$a).Equals([version]$b) } catch { return $false }
 }
 
 function Update-Cordis([string]$path, [string]$block, [switch]$Remove) {
@@ -337,6 +368,17 @@ function Update-Cordis([string]$path, [string]$block, [switch]$Remove) {
         }
 
         # 插在 providers 之后、它现有子项之前
+        # 顺手把版本号埋进 lab436 块里（缩进比 lab436 深），下次重跑才知道
+        # 是从哪个版本升上来的；2a 的删除逻辑按缩进判断范围，会连它一起清掉，
+        # 不会像文件级注释那样越积越多。
+        if ($insert.Count -ge 1) {
+            $verLine = (" " * ($provIndent + 4)) + "# 版本: $SCRIPT_VERSION"
+            $withVer = [System.Collections.Generic.List[string]]::new()
+            $withVer.Add($insert[0])
+            $withVer.Add($verLine)
+            for ($j = 1; $j -lt $insert.Count; $j++) { $withVer.Add($insert[$j]) }
+            $insert = $withVer.ToArray()
+        }
         $at = $provIdx + 1
         $lines.InsertRange($at, [string[]]$insert)
         Write-TextFile $path (($lines -join $nl).TrimEnd() + $nl) $file.Bom
@@ -406,6 +448,26 @@ if ($Uninstall) {
     if ($removed) { Ok "已删掉 Lab436 那段配置，重启 DSH 生效" }
     else { Warn "配置里没有本脚本写的内容，什么都没改" }
     exit 0
+}
+
+# 先看一眼这台机器装过没有。
+# 装过 → 这次是「更新」，收尾时报"更新完成 旧 → 新"，只列新增的能力；
+# 没装过 → 第一次装，收尾报"装好了"，把能力清单当功能介绍念一遍。
+$prev = Get-InstalledInfo $cordis
+# 并入用户自己 llm-pi-ai 段的写法没有标记块、也就没有版本行，
+# 这时退回上次运行记在状态文件里的版本，免得每次都报"更早的版本"。
+if ($prev.Installed -and -not $prev.Version) {
+    $st = Get-State
+    if ($st -and $st.version) { $prev.Version = $st.version }
+}
+if ($prev.Installed) {
+    $wasVer = if ($prev.Version) { "v" + $prev.Version } else { "更早的版本" }
+    if (Test-SameVersion $prev.Version $SCRIPT_VERSION) {
+        Say "  检测到已经装过 $wasVer，这次只刷新配置（不重复写能力说明）" "Gray"
+    } else {
+        Say "  检测到已经装过 $wasVer，这次会更新到 v$SCRIPT_VERSION" "Gray"
+    }
+    Say ""
 }
 
 # DSH 在跑的话提醒一下
@@ -543,22 +605,37 @@ Save-State ([PSCustomObject]@{
     gateway = $gw
     key     = $Key
     baseUrl = $baseUrl
+    version = $SCRIPT_VERSION
     updated = (Get-Date).ToString("s")
 })
 
+$sameVer = Test-SameVersion $prev.Version $SCRIPT_VERSION
+
 Say ""
 Say "--------------------------------------------------" "Green"
-Say "  装好了" "Green"
+if (-not $prev.Installed) {
+    Say "  装好了" "Green"
+} elseif ($sameVer) {
+    Say "  配置已刷新（v$SCRIPT_VERSION，能力没变）" "Green"
+} else {
+    $from = if ($prev.Version) { "v" + $prev.Version } else { "旧版" }
+    Say "  更新完成  $from → v$SCRIPT_VERSION" "Green"
+}
 Say "--------------------------------------------------" "Green"
 Say ""
 Say "  网关      $gw（端口 8800）"
 Say "  模型分组  Lab436 → DeepSeek Flash / DeepSeek V4 Pro"
 Say "  备份      $backup"
 Say ""
-Say "  这次一并装上的能力：" "White"
-Say "    · 思考档位  模型菜单里能看到 关 / 低 / 高 / 最高，选「关」就不算思考 token"
-Say "    · 看图      切到 DeepSeek Flash 后可以直接粘贴或拖入图片（V4 Pro 不支持）"
-Say ""
+
+# 同版本重跑就别再念一遍功能清单了，用户早就知道了
+if (-not ($prev.Installed -and $sameVer)) {
+    Say "  这次一并装上的能力：" "White"
+    Say "    · 思考档位  模型菜单里能看到 关 / 低 / 高 / 最高，选「关」就不算思考 token"
+    Say "    · 看图      切到 DeepSeek Flash 后可以直接粘贴或拖入图片（V4 Pro 不支持）"
+    Say ""
+}
+
 Say "  下一步：打开 DSH，模型选择里挑「Lab436」，随便发一句话试试。" "White"
 Say "  已经开着 DSH 的话，关掉重开一次才会读到新配置。" "White"
 Say ""
