@@ -36,9 +36,7 @@ Windows 10 / 11、Linux（AppImage / DEB）、macOS（DMG）都行。已经装�
 
 ### Linux 和 Mac 电脑
 
-DSH 有 Linux 版（AppImage / DEB）和 macOS 版（DMG），先去 <https://www.deepseek.com/harness/> 下对应平台的装上，**装完先启动一次再关掉**（这一步是为了让它把配置文件生成出来）。
-
-然后开一个终端，跑：
+DSH 按[第 1 步](#第-1-步装-dsh)装好、并且启动过一次之后，开一个终端跑：
 
 ```bash
 git clone https://github.com/Deliver0/dsh-labai-gateway.git
