@@ -68,8 +68,8 @@ echo.
 if "%RC%"=="0" (
   echo Done. Start DSH again to pick up the new config.
 ) else (
-  echo [FAILED] Gateway not found.
-  echo Check: on campus network? gateway machine powered on?
+  echo [FAILED] See the message above.
+  echo If it says the key is missing, run the full installer once.
 )
 echo.
 pause

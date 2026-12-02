@@ -29,7 +29,7 @@ import readline from 'node:readline';
 // 常量
 // ---------------------------------------------------------------------------
 
-const SCRIPT_VERSION = '1.4.0';
+const SCRIPT_VERSION = '1.4.1';
 const MARK_BEGIN = '# === labai-gateway BEGIN ===';
 const MARK_END = '# === labai-gateway END ===';
 const LAB_ID = 'lab-ai-gateway-v1';
@@ -369,6 +369,31 @@ function getInstalledInfo(file) {
   return { installed: true, version: m ? m[1] : null };
 }
 
+/**
+ * 从现有 cordis.patch.yml 里把上次写进去的 Key 和网关地址抠出来。
+ * 老版本脚本不写状态文件，只留了配置块；这时 --repair 会以为「本机没记录」
+ * 直接退出，可 Key 明明就在配置里躺着。
+ */
+function getConfigFacts(file) {
+  const r = { key: null, gateway: null };
+  if (!fs.existsSync(file)) return r;
+  const { text } = readText(file);
+  if (!text) return r;
+
+  // 只认 lab436 这一段，别把用户自己配的中转站 Key 抓出来
+  const idx = text.indexOf('lab436:');
+  if (idx < 0) return r;
+  const seg = text.slice(idx, idx + 4000);
+
+  const mk = /Bearer\s+(sk-lab-[A-Za-z0-9_-]+)/.exec(seg);
+  if (mk) r.key = mk[1];
+
+  const mg = /baseURL:\s*https?:\/\/([0-9]{1,3}(?:\.[0-9]{1,3}){3})/.exec(seg);
+  if (mg) r.gateway = mg[1];
+
+  return r;
+}
+
 function sameVersion(a, b) {
   if (!a || !b) return false;
   const pa = String(a).split('.').map(Number);
@@ -681,15 +706,22 @@ async function main() {
 
   // ---- 网关 ----
   const state = readState();
+  const facts = getConfigFacts(cordis);
   let key = opt.key || '';
   let gateway = opt.gateway || '';
-  if (opt.repair && state) {
-    if (!key && state.key) key = state.key;
-    if (!gateway && state.gateway) gateway = state.gateway;
+  if (opt.repair) {
+    if (!key && state && state.key) key = state.key;
+    if (!key && facts.key) {
+      key = facts.key;
+      say('  从现有配置里找到了上次的 Key');
+    }
+    if (!gateway && state && state.gateway) gateway = state.gateway;
+    if (!gateway && facts.gateway) gateway = facts.gateway;
   }
 
   say('[1/3] 找网关');
-  let gw = await findGateway(gateway);
+  // 配置里记着的地址先验一遍：通了就不用扫一千多个地址
+  let gw = await findGateway(gateway || facts.gateway || '');
   if (!gw) {
     bad('没找到网关。');
     say('');
@@ -706,17 +738,20 @@ async function main() {
   // ---- Key ----
   say('');
   say('[2/3] 准备 Key');
-  if (!key && state && state.key) {
-    const masked = state.key.slice(0, Math.min(12, state.key.length)) + '…';
-    say(`  上次用的 Key：${masked}`);
-    const ans = await ask('  直接回车沿用，或粘贴新的 Key > ');
-    key = ans || state.key;
+  if (!key) {
+    const lastKey = (state && state.key) || facts.key || '';
+    if (lastKey) {
+      const masked = lastKey.slice(0, Math.min(12, lastKey.length)) + '…';
+      say(`  上次用的 Key：${masked}`);
+      const ans = await ask('  直接回车沿用，或粘贴新的 Key > ');
+      key = ans || lastKey;
+    }
   }
 
   if (!key) {
     if (opt.repair) {
-      bad('修复模式要用上次存的 Key，但本机没有记录。');
-      say('  先正常运行一次安装脚本（不带 --repair），之后再修复就只需要探测 IP 了。');
+      bad('修复模式要用上次的 Key，但状态文件和现有配置里都没找到。');
+      say('  先正常运行一次安装脚本（不带 --repair），拿到 Key 之后再修复就只需要探测 IP 了。');
       return 1;
     }
 

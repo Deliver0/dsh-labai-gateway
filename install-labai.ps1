@@ -57,7 +57,7 @@ $LAB_ID     = "lab-ai-gateway-v1"
 
 # 写进配置块的版本号。有了它，重跑脚本才能分清「第一次装」和「升级」——
 # 第一次装没必要说"更新了什么"，升级才要说。
-$SCRIPT_VERSION = "1.4.0"
+$SCRIPT_VERSION = "1.4.1"
 
 # --------------------------------------------------------------------------
 # 小工具
@@ -128,11 +128,23 @@ function Find-Gateway([string]$hint) {
         Warn "上次的地址已经不通了，重新找"
     }
 
-    # 3) 本机所在网段的 /24
+    # 3) 校园网常见网段先扫 —— 实验室网关基本都在这儿，先扫能少等十几秒
     $candidates = New-Object System.Collections.Generic.List[string]
+    foreach ($net in @("10.16.35", "10.16.34", "10.16.36")) {
+        for ($i = 1; $i -le 254; $i++) { $candidates.Add("$net.$i") }
+    }
+
+    # 4) 本机所在网段的 /24
+    #    必须排掉虚拟网卡：WSL / Hyper-V / Docker / VMware 都挂 172.x 地址，
+    #    上面往往还跑着别的东西，扫到就当成网关（实测连到过 172.26.176.1，
+    #    那是 WSL 的虚拟网卡，不是实验室的机器）。
     try {
         Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop |
-            Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } |
+            Where-Object {
+                $_.IPAddress -notlike "127.*" -and
+                $_.IPAddress -notlike "169.254.*" -and
+                $_.InterfaceAlias -notmatch "vEthernet|WSL|Docker|VMware|VirtualBox|Hyper-V|Loopback|Teredo|Bluetooth|Npcap"
+            } |
             ForEach-Object {
                 $parts = $_.IPAddress.Split(".")
                 $prefix = "$($parts[0]).$($parts[1]).$($parts[2])"
@@ -145,11 +157,6 @@ function Find-Gateway([string]$hint) {
                 for ($i = 1; $i -le 254; $i++) { $candidates.Add("$($matches[1]).$i") }
             }
         }
-    }
-
-    # 4) 校园网常见网段兜底
-    foreach ($net in @("10.16.35", "10.16.34", "10.16.36")) {
-        for ($i = 1; $i -le 254; $i++) { $candidates.Add("$net.$i") }
     }
 
     $list = $candidates | Select-Object -Unique
@@ -257,6 +264,31 @@ function Get-InstalledInfo([string]$path) {
     $m = [regex]::Match($text, "#\s*版本:\s*([0-9]+\.[0-9]+\.[0-9]+)")
     if ($m.Success) { $ver = $m.Groups[1].Value }
     return @{ Installed = $true; Version = $ver }
+}
+
+# 从现有 cordis.patch.yml 里把上次写进去的 Key 和网关地址抠出来。
+# 老版本脚本不写状态文件（或者写在 %LOCALAPPDATA%\LabAI 那边），只留了配置块。
+# 这时 -Repair 会以为「本机没记录」直接退出 —— 可 Key 明明就在配置里躺着。
+function Get-ConfigFacts([string]$path) {
+    $r = @{ Key = $null; Gateway = $null }
+    if (-not (Test-Path $path)) { return $r }
+    $text = (Read-TextFile $path).Text
+    if ([string]::IsNullOrEmpty($text)) { return $r }
+
+    # 只认 lab436 这一段，别把用户自己配的中转站 Key 抓出来
+    $idx = $text.IndexOf("lab436:")
+    if ($idx -lt 0) { return $r }
+    $seg = $text.Substring($idx, [Math]::Min(4000, $text.Length - $idx))
+
+    # Authorization: "Bearer sk-lab-xxxx"（引号有无都认）
+    $mk = [regex]::Match($seg, 'Bearer\s+(sk-lab-[A-Za-z0-9_\-]+)')
+    if ($mk.Success) { $r.Key = $mk.Groups[1].Value }
+
+    # baseURL: http://10.16.35.100:8800/v1
+    $mg = [regex]::Match($seg, 'baseURL:\s*https?://([0-9]{1,3}(?:\.[0-9]{1,3}){3})')
+    if ($mg.Success) { $r.Gateway = $mg.Groups[1].Value }
+
+    return $r
 }
 
 function Test-SameVersion($a, $b) {
@@ -480,17 +512,24 @@ if ($running -and -not $Yes) {
     if ($ans -eq "n") { exit 0 }
 }
 
-# 网关地址
+# 网关地址与 Key：先看状态文件，再退到现有配置里抠。
 $state = Get-State
-if ($Repair -and $state -and $state.key) { $Key = $state.key }
-if ($Repair -and $state -and $state.gateway -and -not $Gateway) { $Gateway = $state.gateway }
+$facts = Get-ConfigFacts $cordis
+if ($Repair) {
+    if (-not $Key -and $state -and $state.key) { $Key = $state.key }
+    if (-not $Key -and $facts.Key) {
+        $Key = $facts.Key
+        Say "  从现有配置里找到了上次的 Key" "Gray"
+    }
+    if (-not $Gateway -and $state -and $state.gateway) { $Gateway = $state.gateway }
+    if (-not $Gateway -and $facts.Gateway) { $Gateway = $facts.Gateway }
+}
 
 Say "[1/3] 找网关"
-if ($Repair) {
-    # 修复模式：不信任上次的地址，强制重扫
-    if ($state) { $state.gateway = $null }
-}
-$gw = Find-Gateway $Gateway
+# 配置里记着的地址先验一遍：通了就不用扫一千多个地址
+$hint = $Gateway
+if (-not $hint -and $facts.Gateway) { $hint = $facts.Gateway }
+$gw = Find-Gateway $hint
 if (-not $gw) {
     Bad "没找到网关。"
     Say ""
@@ -508,18 +547,21 @@ Ok "网关在 $gw"
 Say ""
 Say "[2/3] 准备 Key"
 if (-not $Key) {
-    if ($state -and $state.key) {
-        $masked = $state.key.Substring(0, [Math]::Min(12, $state.key.Length)) + "…"
+    $lastKey = $null
+    if ($state -and $state.key) { $lastKey = $state.key }
+    elseif ($facts.Key) { $lastKey = $facts.Key }
+    if ($lastKey) {
+        $masked = $lastKey.Substring(0, [Math]::Min(12, $lastKey.Length)) + "…"
         Say "  上次用的 Key：$masked"
         $ans = Read-Host "  直接回车沿用，或粘贴新的 Key"
-        if ([string]::IsNullOrWhiteSpace($ans)) { $Key = $state.key } else { $Key = $ans.Trim() }
+        if ([string]::IsNullOrWhiteSpace($ans)) { $Key = $lastKey } else { $Key = $ans.Trim() }
     }
 }
 
 if (-not $Key) {
     if ($Repair) {
-        Bad "修复模式要用上次存的 Key，但本机没有记录。"
-        Say "  先正常运行一次安装脚本（不带 -Repair），之后再修复就只需要探测 IP 了。"
+        Bad "修复模式要用上次的 Key，但状态文件和现有配置里都没找到。"
+        Say "  先正常运行一次安装脚本（不带 -Repair），拿到 Key 之后再修复就只需要探测 IP 了。"
         exit 1
     }
     # 没有 Key：自助申请。管理员在管理页点一下「通过」，这边自动拿到。
