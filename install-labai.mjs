@@ -29,7 +29,7 @@ import readline from 'node:readline';
 // 常量
 // ---------------------------------------------------------------------------
 
-const SCRIPT_VERSION = '1.4.1';
+const SCRIPT_VERSION = '1.4.2';
 const MARK_BEGIN = '# === labai-gateway BEGIN ===';
 const MARK_END = '# === labai-gateway END ===';
 const LAB_ID = 'lab-ai-gateway-v1';
@@ -394,6 +394,27 @@ function getConfigFacts(file) {
   return r;
 }
 
+/**
+ * Key 还有第三个去处：DSH 的凭据库。
+ * 早期走 bin/setup.mjs 那套「插件」安装的机器，Key 写进 .credentials.yaml 的
+ * LABAI_API_KEY，cordis.patch.yml 里只有 baseURL、没有 Bearer。
+ * 这种机器上 --repair 同样会以为「本机没记录」，所以这里也翻一遍。
+ */
+function getCredentialKey(dshHome) {
+  const cands = [path.join(dshHome, '.credentials.yaml')];
+  for (const h of ['.dsh', '.dsh-desktop']) {
+    cands.push(path.join(os.homedir(), h, '.credentials.yaml'));
+  }
+  for (const f of cands) {
+    if (!fs.existsSync(f)) continue;
+    const { text } = readText(f);
+    if (!text) continue;
+    const m = /LABAI_API_KEY:\s*"?\s*(sk-lab-[A-Za-z0-9_-]+)/.exec(text);
+    if (m) return m[1];
+  }
+  return null;
+}
+
 function sameVersion(a, b) {
   if (!a || !b) return false;
   const pa = String(a).split('.').map(Number);
@@ -707,6 +728,7 @@ async function main() {
   // ---- 网关 ----
   const state = readState();
   const facts = getConfigFacts(cordis);
+  const credKey = getCredentialKey(dshHome);
   let key = opt.key || '';
   let gateway = opt.gateway || '';
   if (opt.repair) {
@@ -714,6 +736,10 @@ async function main() {
     if (!key && facts.key) {
       key = facts.key;
       say('  从现有配置里找到了上次的 Key');
+    }
+    if (!key && credKey) {
+      key = credKey;
+      say('  从 DSH 凭据库里找到了上次的 Key');
     }
     if (!gateway && state && state.gateway) gateway = state.gateway;
     if (!gateway && facts.gateway) gateway = facts.gateway;
@@ -739,7 +765,7 @@ async function main() {
   say('');
   say('[2/3] 准备 Key');
   if (!key) {
-    const lastKey = (state && state.key) || facts.key || '';
+    const lastKey = (state && state.key) || facts.key || credKey || '';
     if (lastKey) {
       const masked = lastKey.slice(0, Math.min(12, lastKey.length)) + '…';
       say(`  上次用的 Key：${masked}`);

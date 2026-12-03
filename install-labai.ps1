@@ -57,7 +57,7 @@ $LAB_ID     = "lab-ai-gateway-v1"
 
 # 写进配置块的版本号。有了它，重跑脚本才能分清「第一次装」和「升级」——
 # 第一次装没必要说"更新了什么"，升级才要说。
-$SCRIPT_VERSION = "1.4.1"
+$SCRIPT_VERSION = "1.4.2"
 
 # --------------------------------------------------------------------------
 # 小工具
@@ -291,6 +291,27 @@ function Get-ConfigFacts([string]$path) {
     return $r
 }
 
+# Key 还有第三个去处：DSH 的凭据库。
+# 早期走 bin/setup.mjs 那套「插件」安装的机器，Key 是写进 .credentials.yaml 的
+# LABAI_API_KEY，cordis.patch.yml 里只有 baseURL、没有 Bearer。
+# 这种机器上 -Repair 同样会以为「本机没记录」，所以这里也翻一遍。
+function Get-CredentialKey {
+    $cands = New-Object System.Collections.Generic.List[string]
+    $cands.Add((Join-Path $DshHome ".credentials.yaml"))
+    foreach ($h in @(".dsh", ".dsh-desktop")) {
+        $p = Join-Path $env:USERPROFILE $h
+        $cands.Add((Join-Path $p ".credentials.yaml"))
+    }
+    foreach ($f in $cands) {
+        if (-not (Test-Path $f)) { continue }
+        $t = (Read-TextFile $f).Text
+        if ([string]::IsNullOrEmpty($t)) { continue }
+        $m = [regex]::Match($t, 'LABAI_API_KEY:\s*"?\s*(sk-lab-[A-Za-z0-9_\-]+)')
+        if ($m.Success) { return $m.Groups[1].Value }
+    }
+    return $null
+}
+
 function Test-SameVersion($a, $b) {
     if (-not $a -or -not $b) { return $false }
     try { return ([version]$a).Equals([version]$b) } catch { return $false }
@@ -515,11 +536,16 @@ if ($running -and -not $Yes) {
 # 网关地址与 Key：先看状态文件，再退到现有配置里抠。
 $state = Get-State
 $facts = Get-ConfigFacts $cordis
+$credKey = Get-CredentialKey
 if ($Repair) {
     if (-not $Key -and $state -and $state.key) { $Key = $state.key }
     if (-not $Key -and $facts.Key) {
         $Key = $facts.Key
         Say "  从现有配置里找到了上次的 Key" "Gray"
+    }
+    if (-not $Key -and $credKey) {
+        $Key = $credKey
+        Say "  从 DSH 凭据库里找到了上次的 Key" "Gray"
     }
     if (-not $Gateway -and $state -and $state.gateway) { $Gateway = $state.gateway }
     if (-not $Gateway -and $facts.Gateway) { $Gateway = $facts.Gateway }
@@ -550,6 +576,7 @@ if (-not $Key) {
     $lastKey = $null
     if ($state -and $state.key) { $lastKey = $state.key }
     elseif ($facts.Key) { $lastKey = $facts.Key }
+    elseif ($credKey) { $lastKey = $credKey }
     if ($lastKey) {
         $masked = $lastKey.Substring(0, [Math]::Min(12, $lastKey.Length)) + "…"
         Say "  上次用的 Key：$masked"
