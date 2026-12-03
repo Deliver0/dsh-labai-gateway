@@ -528,7 +528,7 @@ node winhost/tools/check_charts.mjs usage.json      # 用 /gw/api/admin/usage �
 
 ## 发版（改了插件代码才需要）
 
-索引源：`https://cdn.jsdelivr.net/gh/Deliver0/dsh-labai-gateway@v1.4.3/index.json`（`@main` 是滚动版，CDN 有数小时缓存）。jsDelivr 打不开时用 `https://raw.githubusercontent.com/Deliver0/dsh-labai-gateway/v1.4.3/index.json`。
+索引源：`https://cdn.jsdelivr.net/gh/Deliver0/dsh-labai-gateway@v1.4.4/index.json`（`@main` 是滚动版，CDN 有数小时缓存）。jsDelivr 打不开时用 `https://raw.githubusercontent.com/Deliver0/dsh-labai-gateway/v1.4.3/index.json`。
 
 DSH format-1 索引的 Git 源必须是 `source.type: "git"` + 规范 https URL + **40 位小写 commit SHA**，不能用 `"github"`、不能填分支名。所以发版是两步提交，避免「索引引用自己」：
 
@@ -631,8 +631,18 @@ README 里只留了「怎么装」和「更新了什么」，这两类问题改�
 | --- | --- | --- |
 | 找不到网关 | 没连校园网 / 网关那台机器没开 | 确认他连着校园网；再看网关服务在不在 |
 | 这个 Key 不允许从 x.x.x.x 使用 | IP 变了 | 让他再跑一次 update.bat；还不行就重发一把 Key |
+| 本机记着的 Key 都失效了 | Key 被吊销或换过，本机留的是旧的 | 管理页重发一把，让他跑 `.\install-labai.ps1 -Key sk-lab-新Key` |
 | 当前请求的额度已用尽 | 本月花超了 | 管理面板里调高额度，或等下月 1 日 |
 | cordis.patch.yml 里已经有一段 llm-pi-ai | 他自己配过中转站 | 按屏幕提示手工加，或参考下面「模型选择里找不到 Lab436 分组」 |
+
+还有一类报错**不出在脚本里，出在 DSH 里**：同学发一句话，DSH 回「本轮运行失败 / API 密钥无效」。
+这几乎是配置里那把 Key 已经不能用了 —— 换过 Key、被吊销、或者早期版本的脚本把测试用的假 Key
+写进了配置。让他重跑一次 `update.bat` 就行：v1.4.3 起脚本会先拿 `/v1/models` 验一遍，
+失效的 Key 会被跳过并说清楚原因，不会再原样写进去。
+
+顺带一个坑：如果网关就装在同学自己这台机器上（管理员本机调试），配置里写 `127.0.0.1`
+是过不了 Key 白名单的（`allowed_ips` 一般是 `10.x` 段），请求会 403。v1.4.3 起脚本探测到
+回环地址会自动换成这台机器的真实网卡地址。
 
 最后一招：让他把 `一键安装.bat` 再跑一遍，问 Key 的时候直接回车沿用。
 

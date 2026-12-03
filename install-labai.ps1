@@ -47,6 +47,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# 每次打网关都会弹一下「正在读取 Web 响应」的进度条，把正常输出冲得乱七八糟。
+# 这个脚本的输出是给学生看的说明书，不是调试日志，进度条一律不要。
+$ProgressPreference = "SilentlyContinue"
 
 # bat 里已经 chcp 65001 了，但 PowerShell 默认还按系统代码页往控制台写，
 # 中文会变乱码。显式设成 UTF-8 才能和 65001 对上。
@@ -60,7 +63,7 @@ $LAB_ID     = "lab-ai-gateway-v1"
 
 # 写进配置块的版本号。有了它，重跑脚本才能分清「第一次装」和「升级」——
 # 第一次装没必要说"更新了什么"，升级才要说。
-$SCRIPT_VERSION = "1.4.3"
+$SCRIPT_VERSION = "1.4.4"
 
 # --------------------------------------------------------------------------
 # 小工具
@@ -674,8 +677,13 @@ Say "[2/3] 准备 Key"
 # 为什么不能「拿到就用」：状态文件或配置里可能躺着一把早就失效的 Key
 # （换过 Key、或者被别的安装脚本写坏），这时照用不误、只会在 DSH 里
 # 报「API 密钥无效」，而报错点离真正的原因隔了一整轮。
+$ipDenied = $false
+# 候选里有没有「网关明确说无效（401）」的。
+# 只要有一个，就说明本机留的 Key 已经作废了 —— 这时候不能再弹
+# Read-Host 问「直接回车沿用吗」，因为 update.bat 是双击跑的、没人打字，
+# 回车等于把废 Key 原样写回去，DSH 里还是「API 密钥无效」。
+$keyDead  = $false
 if (-not $Key -and $keyCands.Count -gt 0) {
-    $ipDenied = $false
     if ($SkipKeyCheck) {
         # 测试模式：不验，直接用第一个候选
         $Key = $keyCands[0]
@@ -695,6 +703,7 @@ if (-not $Key -and $keyCands.Count -gt 0) {
             $masked = $cand.Substring(0, [Math]::Min(12, $cand.Length)) + "…"
             Warn "${src}里的 Key（$masked）本身有效，但不允许从 $gw 使用"
         } elseif ($st -eq "badkey") {
+            $keyDead = $true
             $masked = $cand.Substring(0, [Math]::Min(12, $cand.Length)) + "…"
             Warn "${src}里的 Key（$masked）已经失效，跳过"
         }
@@ -708,7 +717,7 @@ if (-not $Key -and $keyCands.Count -gt 0) {
     }
 }
 
-if (-not $Key) {
+if (-not $Key -and -not $keyDead) {
     $lastKey = $null
     if ($state -and $state.key) { $lastKey = $state.key }
     elseif ($facts.Key) { $lastKey = $facts.Key }
@@ -736,8 +745,17 @@ if ($Key) {
 
 if (-not $Key) {
     if ($Repair) {
-        Bad "修复模式要用上次的 Key，但状态文件和现有配置里都没找到。"
-        Say "  先正常运行一次安装脚本（不带 -Repair），拿到 Key 之后再修复就只需要探测 IP 了。"
+        if ($keyCands.Count -gt 0) {
+            # 找到了，但网关说全都不能用（换过 Key / 被吊销 / 配置被写坏）
+            Bad "本机记着的 Key 都失效了，没法直接修。"
+            Say "  让管理员在管理页重新发一把 Key，然后重新跑一次安装："
+            Say "    .\install-labai.ps1 -Key sk-lab-新Key"
+            Say "  或者在 DSH 里重新走一次自助申请（不带 -Repair 跑本脚本）。"
+        } else {
+            Bad "修复模式要用上次的 Key，但状态文件、现有配置和 DSH 凭据库里都没有。"
+            Say "  这台机器还没装过，或者装的时候没留下 Key。"
+            Say "  先不带 -Repair 跑一次完整安装（会走自助申请），之后就只需要探测 IP 了。"
+        }
         exit 1
     }
     # 没有 Key：自助申请。管理员在管理页点一下「通过」，这边自动拿到。

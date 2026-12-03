@@ -29,7 +29,7 @@ import readline from 'node:readline';
 // 常量
 // ---------------------------------------------------------------------------
 
-const SCRIPT_VERSION = '1.4.3';
+const SCRIPT_VERSION = '1.4.4';
 
 // 只给自动化测试用（--no-key-check）：关掉「拿 Key 去打网关」和「回环换网卡」。
 let NO_KEY_CHECK = false;
@@ -831,6 +831,7 @@ async function main() {
   // 状态文件或配置里可能躺着一把早就失效的 Key（换过 Key、被别的脚本写坏），
   // 照用不误只会在 DSH 里报「API 密钥无效」，报错点离真正原因隔了一整轮。
   let ipDenied = false;
+  let keyDead = false;
   if (!key && keyCands.length > 0) {
     if (NO_KEY_CHECK) {
       // 测试模式：不验，直接用第一个候选
@@ -851,6 +852,7 @@ async function main() {
         ipDenied = true;
         warn(`${src}里的 Key（${masked}）本身有效，但不允许从 ${gw} 使用`);
       } else if (st === 'badkey') {
+        keyDead = true;
         warn(`${src}里的 Key（${masked}）已经失效，跳过`);
       }
     }
@@ -863,7 +865,7 @@ async function main() {
     }
   }
 
-  if (!key) {
+  if (!key && !keyDead) {
     const lastKey = (state && state.key) || facts.key || credKey || '';
     if (lastKey) {
       const masked = lastKey.slice(0, Math.min(12, lastKey.length)) + '…';
@@ -888,8 +890,17 @@ async function main() {
 
   if (!key) {
     if (opt.repair) {
-      bad('修复模式要用上次的 Key，但状态文件和现有配置里都没找到。');
-      say('  先正常运行一次安装脚本（不带 --repair），拿到 Key 之后再修复就只需要探测 IP 了。');
+      if (keyCands.length > 0) {
+        // 找到了，但网关说全都不能用（换过 Key / 被吊销 / 配置被写坏）
+        bad('本机记着的 Key 都失效了，没法直接修。');
+        say('  让管理员在管理页重新发一把 Key，然后重新跑一次安装：');
+        say('    node install-labai.mjs --key sk-lab-新Key');
+        say('  或者在 DSH 里重新走一次自助申请（不带 --repair 跑本脚本）。');
+      } else {
+        bad('修复模式要用上次的 Key，但状态文件、现有配置和 DSH 凭据库里都没有。');
+        say('  这台机器还没装过，或者装的时候没留下 Key。');
+        say('  先不带 --repair 跑一次完整安装（会走自助申请），之后就只需要探测 IP 了。');
+      }
       return 1;
     }
 
