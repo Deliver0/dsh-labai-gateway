@@ -528,7 +528,7 @@ node winhost/tools/check_charts.mjs usage.json      # 用 /gw/api/admin/usage �
 
 ## 发版（改了插件代码才需要）
 
-索引源：`https://cdn.jsdelivr.net/gh/Deliver0/dsh-labai-gateway@v1.4.0/index.json`（`@main` 是滚动版，CDN 有数小时缓存）。jsDelivr 打不开时用 `https://raw.githubusercontent.com/Deliver0/dsh-labai-gateway/v1.4.0/index.json`。
+索引源：`https://cdn.jsdelivr.net/gh/Deliver0/dsh-labai-gateway@v1.4.2/index.json`（`@main` 是滚动版，CDN 有数小时缓存）。jsDelivr 打不开时用 `https://raw.githubusercontent.com/Deliver0/dsh-labai-gateway/v1.4.2/index.json`。
 
 DSH format-1 索引的 Git 源必须是 `source.type: "git"` + 规范 https URL + **40 位小写 commit SHA**，不能用 `"github"`、不能填分支名。所以发版是两步提交，避免「索引引用自己」：
 
@@ -587,8 +587,24 @@ git add index.json && git commit -m "chore: pin market index" && git push
 解压后取 `install-labai.ps1` 执行。所以永远是 main 分支最新版，不需要发 release、也不需要同学自己删旧的。
 
 配置写入是幂等的：`Update-Cordis` 先用正则把上次的 `BEGIN…END` 整段删掉再写新的，
-所以重跑不会重复、也不会破坏同学自己其它的 provider 配置。旧 Key 存在
-`%USERPROFILE%\.labai\dsh.json`（备份在同目录 `backups\`），`-Repair` 时直接读，不再询问。
+所以重跑不会重复、也不会破坏同学自己其它的 provider 配置。
+
+`-Repair` 找 Key 的顺序是**三选一，命中即停**：
+
+| 顺序 | 来源 | 什么机器会命中 |
+| --- | --- | --- |
+| 1 | `%USERPROFILE%\.labai\dsh.json` 的 `key` | 正常跑过本脚本的机器 |
+| 2 | `cordis.patch.yml` 里 `lab436` 段的 `Authorization: "Bearer sk-lab-…"` | 老版本脚本装的机器（它只写配置、不写状态文件） |
+| 3 | DSH 凭据库 `~/.dsh/.credentials.yaml` 的 `LABAI_API_KEY` | 更早走 `bin/setup.mjs` 那套「插件」安装的机器 —— 它的 `lab436` 段只有 `baseURL`、没有 Bearer |
+
+三处都只认 `sk-lab-` 前缀，所以同学自己配的中转站 Key 不会被误抓。
+三个都没有才报「状态文件和现有配置里都没找到」。
+
+**`update.bat` / `一键安装.bat` 每次都会重新下载 `install-labai.ps1`**，固定落在
+`%LOCALAPPDATA%\LabAI\`，不再复用「下载」文件夹里第一次留下的那份。
+这条是被真实事故逼出来的：v1.4.1 修好了 `-Repair`，同学双击后屏幕上却还是 v1.4.0
+的报错，因为旧 `update.bat` 先看同目录有没有 `install-labai.ps1`，有就直接跑那份陈年副本。
+`一键安装.bat` 现在也是先下新的，下载失败才回退到同目录副本（离线发整个文件夹仍可用）。
 
 **必须先关 DSH，这不是可选项**：配置只在 DSH **启动时读一次**。开着跑脚本也能写成功，
 但界面里还是老配置，同学会以为没生效、然后反复重跑。所以通知里要写成
