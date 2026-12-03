@@ -33,19 +33,28 @@ if errorlevel 1 (
   exit /b 1
 )
 
-set "PS1=%~dp0install-labai.ps1"
-if exist "%PS1%" goto :haveps
+rem  Always fetch a fresh copy into %LOCALAPPDATA%\LabAI first.
+rem  The old version ran %~dp0install-labai.ps1 whenever it was present, which
+rem  meant a folder extracted months ago kept installing that months-old script
+rem  no matter how many times it was re-run. Same trap that made a fixed
+rem  v1.4.1 keep reporting v1.4.0 through update.bat.
+rem  A local copy is still accepted as a fallback, so handing out the whole
+rem  folder to a machine with no GitHub access keeps working.
+set "PS1=%LOCALAPPDATA%\LabAI\install-labai.ps1"
+if not exist "%LOCALAPPDATA%\LabAI" mkdir "%LOCALAPPDATA%\LabAI" >nul 2>nul
 
-echo   First run - fetching the installer from GitHub...
+echo   Fetching the installer from GitHub...
 echo.
 call :fetch "%PS1%"
 if exist "%PS1%" goto :haveps
 
-set "PS1=%LOCALAPPDATA%\LabAI\install-labai.ps1"
-if not exist "%LOCALAPPDATA%\LabAI" mkdir "%LOCALAPPDATA%\LabAI" >nul 2>nul
-call :fetch "%PS1%"
-if exist "%PS1%" goto :haveps
+if not exist "%~dp0install-labai.ps1" goto :nofallback
+echo   GitHub unreachable - using the copy next to this file.
+echo.
+set "PS1=%~dp0install-labai.ps1"
+goto :haveps
 
+:nofallback
 echo.
 echo [ERROR] Cannot download the installer from GitHub.
 echo   Check that you are on the campus network, or ask the
