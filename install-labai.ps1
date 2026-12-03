@@ -39,6 +39,9 @@ param(
     [switch]$Repair,
     [switch]$Uninstall,
     [switch]$Yes,
+    # 只给自动化测试用：不拿 Key 去打网关、也不把回环地址换成真实网卡。
+    # 正常安装永远不要带这个开关。
+    [switch]$SkipKeyCheck,
     [string]$Profile = "desktop",
     [string]$DshHome = (Join-Path $env:USERPROFILE ".dsh")
 )
@@ -57,7 +60,7 @@ $LAB_ID     = "lab-ai-gateway-v1"
 
 # 写进配置块的版本号。有了它，重跑脚本才能分清「第一次装」和「升级」——
 # 第一次装没必要说"更新了什么"，升级才要说。
-$SCRIPT_VERSION = "1.4.2"
+$SCRIPT_VERSION = "1.4.3"
 
 # --------------------------------------------------------------------------
 # 小工具
@@ -112,11 +115,78 @@ function Test-Gateway([string]$ip, [int]$port = 8800, [int]$timeoutMs = 600) {
     } catch { return $false }
 }
 
+# 本机的真实网卡地址（排掉回环、APIPA、WSL/Hyper-V/Docker 这些虚拟网卡）。
+# 用来把 127.0.0.1 换成能通过 Key 白名单校验的地址 —— 网关跑在本机时，
+# 走 127.0.0.1 连得上，但 Key 的 allowed_ips 里没有 127.0.0.1，
+# 结果就是「能连、但一请求就 403 ip_denied」。
+function Get-LocalIPv4 {
+    $out = New-Object System.Collections.Generic.List[string]
+    try {
+        Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop |
+            Where-Object {
+                $_.IPAddress -notlike "127.*" -and
+                $_.IPAddress -notlike "169.254.*" -and
+                $_.InterfaceAlias -notmatch "vEthernet|WSL|Docker|VMware|VirtualBox|Hyper-V|Loopback|Teredo|Bluetooth|Npcap"
+            } |
+            ForEach-Object { if (-not $out.Contains($_.IPAddress)) { $out.Add($_.IPAddress) } }
+    } catch {
+        (ipconfig | Select-String "IPv4") | ForEach-Object {
+            if ($_ -match "(\d+\.\d+\.\d+\.\d+)") {
+                $ip = $matches[1]
+                if ($ip -notlike "127.*" -and $ip -notlike "169.254.*" -and -not $out.Contains($ip)) { $out.Add($ip) }
+            }
+        }
+    }
+    return $out
+}
+
+function Test-IsLoopback([string]$ip) {
+    return ($ip -eq "localhost" -or $ip -like "127.*")
+}
+
+# 网关地址是回环时换成能过 Key 白名单的本机地址。
+# 网关就装在这台机器上时，探测必然先命中 127.0.0.1 —— 连接没问题，
+# 但 Key 的 allowed_ips 一般是 10.x 段，一请求就 403。
+# 这时把地址换成同机的一块真实网卡（上面也跑着同一个网关）。
+function Resolve-GatewayAddress([string]$ip) {
+    if ($SkipKeyCheck) { return $ip }
+    if (-not (Test-IsLoopback $ip)) { return $ip }
+    foreach ($lip in (Get-LocalIPv4)) {
+        if (Test-Gateway $lip) {
+            Say "  $ip 是本机回环，改用 $lip（Key 白名单只认真实网卡地址）" "Gray"
+            return $lip
+        }
+    }
+    return $ip
+}
+
+# 用 /v1/models 验一把 Key。返回：
+#   ok        200，Key 有效且这个地址在白名单里
+#   badkey    401，Key 本身无效
+#   ipdenied  403，Key 有效但 allowed_ips 不含这个地址
+#   unknown   连不上 / 其它状态码，不做判断
+function Test-Key([string]$ip, [string]$key, [int]$port = 8800) {
+    if ($SkipKeyCheck) { return "unknown" }
+    if (-not $ip -or -not $key) { return "unknown" }
+    try {
+        $r = Invoke-WebRequest -UseBasicParsing -Uri "http://${ip}:${port}/v1/models" `
+            -Headers @{ Authorization = "Bearer $key" } -TimeoutSec 6 -ErrorAction Stop
+        if ($r.StatusCode -eq 200) { return "ok" }
+        return "unknown"
+    } catch {
+        $code = $null
+        try { $code = [int]$_.Exception.Response.StatusCode } catch { }
+        if ($code -eq 401) { return "badkey" }
+        if ($code -eq 403) { return "ipdenied" }
+        return "unknown"
+    }
+}
+
 function Find-Gateway([string]$hint) {
     # 1) 显式指定
     if ($hint) {
         Say "  检查指定的网关 $hint ..."
-        if (Test-Gateway $hint) { return $hint }
+        if (Test-Gateway $hint) { return (Resolve-GatewayAddress $hint) }
         Warn "$hint 上没有网关应答"
     }
 
@@ -124,7 +194,7 @@ function Find-Gateway([string]$hint) {
     $state = Get-State
     if ($state -and $state.gateway) {
         Say "  试上次的地址 $($state.gateway) ..."
-        if (Test-Gateway $state.gateway) { return $state.gateway }
+        if (Test-Gateway $state.gateway) { return (Resolve-GatewayAddress $state.gateway) }
         Warn "上次的地址已经不通了，重新找"
     }
 
@@ -449,17 +519,37 @@ function Update-Cordis([string]$path, [string]$block, [switch]$Remove) {
     Write-TextFile $path (($lines -join $nl) + $nl) $file.Bom
     return $true
 }
+# 网关的 JSON 是 UTF-8，但响应头没带 charset，Windows PowerShell 5.1 的
+# Invoke-RestMethod 会按 latin1 解，中文全变成 å·²ç»…。
+# 统一走这个：拿原始字节自己按 UTF-8 解。
+function Invoke-GwJson([string]$url, [string]$method = "GET", $bodyBytes = $null, $headers = $null, [int]$timeout = 10) {
+    $req = @{
+        UseBasicParsing = $true
+        Uri             = $url
+        Method          = $method
+        TimeoutSec      = $timeout
+        ErrorAction     = "Stop"
+    }
+    if ($headers) { $req.Headers = $headers }
+    if ($bodyBytes) {
+        $req.ContentType = "application/json; charset=utf-8"
+        $req.Body = $bodyBytes
+    }
+    $resp = Invoke-WebRequest @req
+    $text = [System.Text.Encoding]::UTF8.GetString($resp.RawContentStream.ToArray())
+    try { return ($text | ConvertFrom-Json) } catch { return $null }
+}
+
 function Report-Claim([string]$ip, [string]$apiKey, [int]$port = 8800) {
     try {
         $device = "$($env:COMPUTERNAME) / $([System.Environment]::OSVersion.VersionString)"
-        $body = "{}"
-        $r = Invoke-RestMethod -Uri "http://${ip}:${port}/gw/api/claim" -Method Post `
-            -Headers @{ Authorization = "Bearer $apiKey"; "x-labai-device" = $device } `
-            -ContentType "application/json" -Body $body -TimeoutSec 8 -ErrorAction Stop
-        if ($r.status -eq "pending") {
+        $r = Invoke-GwJson "http://${ip}:${port}/gw/api/claim" "POST" `
+            ([System.Text.Encoding]::UTF8.GetBytes("{}")) `
+            @{ Authorization = "Bearer $apiKey"; "x-labai-device" = $device } 8
+        if ($r -and $r.status -eq "pending") {
             Warn "申请已提交，等管理员点「通过」之后重启 DSH 就能用"
         } else {
-            $msg = $r.message
+            $msg = if ($r) { $r.message } else { $null }
             if (-not $msg) { $msg = "已通过审批，可以直接用" }
             Ok $msg
         }
@@ -533,20 +623,27 @@ if ($running -and -not $Yes) {
     if ($ans -eq "n") { exit 0 }
 }
 
-# 网关地址与 Key：先看状态文件，再退到现有配置里抠。
+# 网关地址与 Key 的候选来源：状态文件 → 现有配置 → DSH 凭据库。
+# 这里只收集候选，真正的取舍放到 [2/3] —— 必须先拿到网关地址，
+# 才能用 /v1/models 验一下这把 Key 到底还能不能用。
 $state = Get-State
 $facts = Get-ConfigFacts $cordis
 $credKey = Get-CredentialKey
+$keyCands = New-Object System.Collections.Generic.List[string]
+$keySrcs  = New-Object System.Collections.Generic.List[string]
+if ($Repair -and -not $Key) {
+    foreach ($pair in @(
+        @{ K = $(if ($state) { $state.key } else { $null }); S = "状态文件" },
+        @{ K = $facts.Key;    S = "现有配置" },
+        @{ K = $credKey;      S = "DSH 凭据库" }
+    )) {
+        if ($pair.K -and -not $keyCands.Contains($pair.K)) {
+            $keyCands.Add($pair.K)
+            $keySrcs.Add($pair.S)
+        }
+    }
+}
 if ($Repair) {
-    if (-not $Key -and $state -and $state.key) { $Key = $state.key }
-    if (-not $Key -and $facts.Key) {
-        $Key = $facts.Key
-        Say "  从现有配置里找到了上次的 Key" "Gray"
-    }
-    if (-not $Key -and $credKey) {
-        $Key = $credKey
-        Say "  从 DSH 凭据库里找到了上次的 Key" "Gray"
-    }
     if (-not $Gateway -and $state -and $state.gateway) { $Gateway = $state.gateway }
     if (-not $Gateway -and $facts.Gateway) { $Gateway = $facts.Gateway }
 }
@@ -572,6 +669,45 @@ Ok "网关在 $gw"
 # Key
 Say ""
 Say "[2/3] 准备 Key"
+
+# -Repair：把候选逐条打到 /v1/models 上验。
+# 为什么不能「拿到就用」：状态文件或配置里可能躺着一把早就失效的 Key
+# （换过 Key、或者被别的安装脚本写坏），这时照用不误、只会在 DSH 里
+# 报「API 密钥无效」，而报错点离真正的原因隔了一整轮。
+if (-not $Key -and $keyCands.Count -gt 0) {
+    $ipDenied = $false
+    if ($SkipKeyCheck) {
+        # 测试模式：不验，直接用第一个候选
+        $Key = $keyCands[0]
+        Say "  从$($keySrcs[0])里找到了上次的 Key" "Gray"
+    }
+    for ($i = 0; -not $SkipKeyCheck -and $i -lt $keyCands.Count; $i++) {
+        $cand = $keyCands[$i]
+        $src  = $keySrcs[$i]
+        $st   = Test-Key $gw $cand
+        if ($st -eq "ok") {
+            $Key = $cand
+            Say "  从${src}里找到了上次的 Key" "Gray"
+            break
+        }
+        if ($st -eq "ipdenied") {
+            $ipDenied = $true
+            $masked = $cand.Substring(0, [Math]::Min(12, $cand.Length)) + "…"
+            Warn "${src}里的 Key（$masked）本身有效，但不允许从 $gw 使用"
+        } elseif ($st -eq "badkey") {
+            $masked = $cand.Substring(0, [Math]::Min(12, $cand.Length)) + "…"
+            Warn "${src}里的 Key（$masked）已经失效，跳过"
+        }
+    }
+    if (-not $Key -and $ipDenied) {
+        Say ""
+        Say "  Key 是对的，只是绑定的 IP 不含 $gw。"
+        Say "  两个办法：让管理员在管理页把这台机器的 IP 加进去，或者换一把 Key。"
+        Say "  临时换地址试：.\install-labai.ps1 -Repair -Gateway <本机 IP>"
+        exit 1
+    }
+}
+
 if (-not $Key) {
     $lastKey = $null
     if ($state -and $state.key) { $lastKey = $state.key }
@@ -582,6 +718,19 @@ if (-not $Key) {
         Say "  上次用的 Key：$masked"
         $ans = Read-Host "  直接回车沿用，或粘贴新的 Key"
         if ([string]::IsNullOrWhiteSpace($ans)) { $Key = $lastKey } else { $Key = $ans.Trim() }
+    }
+}
+
+# 手填 / 参数传入的 Key 也验一遍。这里只警告不中止：
+# 显式给的 Key 是刚拿到手的，写不进去反而更麻烦；而状态文件/配置里
+# 翻出来的旧 Key（-Repair 那条路）是硬失败，因为还有下一个来源可以试。
+if ($Key) {
+    $st = Test-Key $gw $Key
+    if ($st -eq "badkey") {
+        Warn "网关说这把 Key 无效（401）。检查有没有粘全，或者找管理员重新要一把。"
+    } elseif ($st -eq "ipdenied") {
+        Warn "这把 Key 有效，但不允许从 $gw 使用。"
+        Say "        让管理员在管理页把这台机器的 IP 加进去，或者换一把 Key。"
     }
 }
 
@@ -604,13 +753,13 @@ if (-not $Key) {
 
     $payload = @{ name = $Name; email = $Email; device = "$env:COMPUTERNAME" } | ConvertTo-Json
     try {
-        $resp = Invoke-RestMethod -Uri "http://${gw}:8800/gw/api/apply" -Method Post `
-            -ContentType "application/json; charset=utf-8" `
-            -Body ([System.Text.Encoding]::UTF8.GetBytes($payload)) -TimeoutSec 10 -ErrorAction Stop
+        $resp = Invoke-GwJson "http://${gw}:8800/gw/api/apply" "POST" `
+            ([System.Text.Encoding]::UTF8.GetBytes($payload)) $null 10
     } catch {
         Bad "提交申请失败：$($_.Exception.Message)"
         exit 1
     }
+    if (-not $resp -or -not $resp.code) { Bad "网关没返回申请码，稍后再试一次。"; exit 1 }
     $code = $resp.code
     Say ""
     Say "  --------------------------------------------------" "Yellow"
@@ -626,8 +775,9 @@ if (-not $Key) {
     for ($i = 0; $i -lt 100; $i++) {
         Start-Sleep -Seconds 3
         try {
-            $st = Invoke-RestMethod -Uri "http://${gw}:8800/gw/api/apply/$code" -TimeoutSec 8 -ErrorAction Stop
+            $st = Invoke-GwJson "http://${gw}:8800/gw/api/apply/$code" "GET" $null $null 8
         } catch { continue }
+        if (-not $st) { continue }
         if ($st.status -eq "approved" -and $st.api_key) { $Key = $st.api_key; break }
         if ($st.status -eq "rejected") {
             Bad "管理员拒绝了这条申请：$($st.message)"

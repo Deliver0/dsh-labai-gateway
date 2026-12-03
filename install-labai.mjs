@@ -29,7 +29,10 @@ import readline from 'node:readline';
 // 常量
 // ---------------------------------------------------------------------------
 
-const SCRIPT_VERSION = '1.4.2';
+const SCRIPT_VERSION = '1.4.3';
+
+// 只给自动化测试用（--no-key-check）：关掉「拿 Key 去打网关」和「回环换网卡」。
+let NO_KEY_CHECK = false;
 const MARK_BEGIN = '# === labai-gateway BEGIN ===';
 const MARK_END = '# === labai-gateway END ===';
 const LAB_ID = 'lab-ai-gateway-v1';
@@ -59,7 +62,7 @@ const bad = (m) => say(`  [X]  ${m}`, red);
 // ---------------------------------------------------------------------------
 
 function parseArgs(argv) {
-  const o = { yes: false, repair: false, uninstall: false, help: false };
+  const o = { yes: false, repair: false, uninstall: false, help: false, noKeyCheck: false };
   const take = (i) => argv[i];
 
   for (let i = 0; i < argv.length; i++) {
@@ -79,6 +82,8 @@ function parseArgs(argv) {
       case '--repair': o.repair = true; break;
       case '--uninstall': o.uninstall = true; break;
       case '-y': case '--yes': o.yes = true; break;
+      // 只给自动化测试用：不拿 Key 去打网关、也不把回环地址换成真实网卡
+      case '--no-key-check': o.noKeyCheck = true; break;
       case '-h': case '--help': o.help = true; break;
       default: break;
     }
@@ -226,17 +231,66 @@ async function testGateway(ip, port = PORT) {
 /** 本机所有非回环 IPv4 的 /24 前缀。 */
 function localPrefixes() {
   const out = new Set();
+  for (const a of localAddresses()) out.add(a.split('.').slice(0, 3).join('.'));
+  return [...out];
+}
+
+/** 本机所有真实网卡地址（排掉回环、APIPA、WSL/Docker 这些虚拟网卡）。 */
+function localAddresses() {
+  const out = [];
   const ifaces = os.networkInterfaces();
-  for (const list of Object.values(ifaces)) {
+  for (const [name, list] of Object.entries(ifaces)) {
+    if (/vEthernet|WSL|Docker|VMware|VirtualBox|Hyper-V|Loopback|Teredo|Bluetooth|Npcap/i.test(name)) continue;
     for (const a of list || []) {
       const fam = typeof a.family === 'string' ? a.family : a.family === 4 ? 'IPv4' : '';
       if (fam !== 'IPv4') continue;
       if (!a.address || a.internal) continue;
       if (a.address.startsWith('127.') || a.address.startsWith('169.254.')) continue;
-      out.add(a.address.split('.').slice(0, 3).join('.'));
+      if (!out.includes(a.address)) out.push(a.address);
     }
   }
-  return [...out];
+  return out;
+}
+
+/**
+ * 网关地址是回环时换成能过 Key 白名单的本机地址。
+ * 网关就装在这台机器上时，探测必然先命中 127.0.0.1 —— 连接没问题，
+ * 但 Key 的 allowed_ips 一般是 10.x 段，一请求就 403。
+ */
+async function resolveGatewayAddress(ip) {
+  if (NO_KEY_CHECK) return ip;
+  if (!(ip === 'localhost' || ip.startsWith('127.'))) return ip;
+  for (const a of localAddresses()) {
+    if (await testGateway(a)) {
+      say(`  ${ip} 是本机回环，改用 ${a}（Key 白名单只认真实网卡地址）`);
+      return a;
+    }
+  }
+  return ip;
+}
+
+/**
+ * 用 /v1/models 验一把 Key。
+ *   ok       200，Key 有效且这个地址在白名单里
+ *   badkey   401，Key 本身无效
+ *   ipdenied 403，Key 有效但 allowed_ips 不含这个地址
+ *   unknown  连不上 / 其它状态码，不做判断
+ */
+async function testKey(ip, key) {
+  if (NO_KEY_CHECK) return 'unknown';
+  if (!ip || !key) return 'unknown';
+  try {
+    await httpJson(`http://${ip}:${PORT}/v1/models`, {
+      headers: { authorization: `Bearer ${key}` },
+      timeout: 6000,
+    });
+    return 'ok';
+  } catch (e) {
+    const m = /HTTP (\d{3})/.exec(String(e && e.message));
+    if (m && m[1] === '401') return 'badkey';
+    if (m && m[1] === '403') return 'ipdenied';
+    return 'unknown';
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -247,7 +301,7 @@ async function findGateway(hint) {
   // 1) 显式指定
   if (hint) {
     say(`  检查指定的网关 ${hint} ...`);
-    if (await testGateway(hint)) return hint;
+    if (await testGateway(hint)) return resolveGatewayAddress(hint);
     warn(`${hint} 上没有网关应答`);
   }
 
@@ -255,7 +309,7 @@ async function findGateway(hint) {
   const st = readState();
   if (st && st.gateway) {
     say(`  试上次的地址 ${st.gateway} ...`);
-    if (await testGateway(st.gateway)) return st.gateway;
+    if (await testGateway(st.gateway)) return resolveGatewayAddress(st.gateway);
     warn('上次的地址已经不通了，重新找');
   }
 
@@ -657,6 +711,7 @@ async function reportClaim(ip, apiKey, port = PORT) {
 
 async function main() {
   const opt = parseArgs(process.argv.slice(2));
+  NO_KEY_CHECK = Boolean(opt.noKeyCheck);
   if (opt.help) {
     usage();
     return 0;
@@ -726,21 +781,28 @@ async function main() {
   }
 
   // ---- 网关 ----
+  // 只收集 Key 候选，真正的取舍放到 [2/3] —— 必须先拿到网关地址，
+  // 才能用 /v1/models 验一下这把 Key 到底还能不能用。
   const state = readState();
   const facts = getConfigFacts(cordis);
   const credKey = getCredentialKey(dshHome);
   let key = opt.key || '';
   let gateway = opt.gateway || '';
+  const keyCands = [];
+  const keySrcs = [];
+  if (opt.repair && !key) {
+    for (const [k, src] of [
+      [state && state.key, '状态文件'],
+      [facts.key, '现有配置'],
+      [credKey, 'DSH 凭据库'],
+    ]) {
+      if (k && !keyCands.includes(k)) {
+        keyCands.push(k);
+        keySrcs.push(src);
+      }
+    }
+  }
   if (opt.repair) {
-    if (!key && state && state.key) key = state.key;
-    if (!key && facts.key) {
-      key = facts.key;
-      say('  从现有配置里找到了上次的 Key');
-    }
-    if (!key && credKey) {
-      key = credKey;
-      say('  从 DSH 凭据库里找到了上次的 Key');
-    }
     if (!gateway && state && state.gateway) gateway = state.gateway;
     if (!gateway && facts.gateway) gateway = facts.gateway;
   }
@@ -764,6 +826,43 @@ async function main() {
   // ---- Key ----
   say('');
   say('[2/3] 准备 Key');
+
+  // --repair：候选逐条打到 /v1/models 上验。
+  // 状态文件或配置里可能躺着一把早就失效的 Key（换过 Key、被别的脚本写坏），
+  // 照用不误只会在 DSH 里报「API 密钥无效」，报错点离真正原因隔了一整轮。
+  let ipDenied = false;
+  if (!key && keyCands.length > 0) {
+    if (NO_KEY_CHECK) {
+      // 测试模式：不验，直接用第一个候选
+      key = keyCands[0];
+      say(`  从${keySrcs[0]}里找到了上次的 Key`);
+    }
+    for (let i = 0; !NO_KEY_CHECK && i < keyCands.length; i++) {
+      const cand = keyCands[i];
+      const src = keySrcs[i];
+      const masked = cand.slice(0, Math.min(12, cand.length)) + '…';
+      const st = await testKey(gw, cand);
+      if (st === 'ok') {
+        key = cand;
+        say(`  从${src}里找到了上次的 Key`);
+        break;
+      }
+      if (st === 'ipdenied') {
+        ipDenied = true;
+        warn(`${src}里的 Key（${masked}）本身有效，但不允许从 ${gw} 使用`);
+      } else if (st === 'badkey') {
+        warn(`${src}里的 Key（${masked}）已经失效，跳过`);
+      }
+    }
+    if (!key && ipDenied) {
+      say('');
+      say(`  Key 是对的，只是绑定的 IP 不含 ${gw}。`);
+      say('  两个办法：让管理员在管理页把这台机器的 IP 加进去，或者换一把 Key。');
+      say('  临时换地址试：node install-labai.mjs --repair --gateway <本机 IP>');
+      return 1;
+    }
+  }
+
   if (!key) {
     const lastKey = (state && state.key) || facts.key || credKey || '';
     if (lastKey) {
@@ -771,6 +870,19 @@ async function main() {
       say(`  上次用的 Key：${masked}`);
       const ans = await ask('  直接回车沿用，或粘贴新的 Key > ');
       key = ans || lastKey;
+    }
+  }
+
+  // 手填 / 参数传入的 Key 也验一遍。这里只警告不中止：
+  // 显式给的 Key 是刚拿到手的，写不进去反而更麻烦；而状态文件/配置里
+  // 翻出来的旧 Key（--repair 那条路）是硬失败，因为还有下一个来源可以试。
+  if (key) {
+    const st = await testKey(gw, key);
+    if (st === 'badkey') {
+      warn('网关说这把 Key 无效（401）。检查有没有粘全，或者找管理员重新要一把。');
+    } else if (st === 'ipdenied') {
+      warn(`这把 Key 有效，但不允许从 ${gw} 使用。`);
+      say('        让管理员在管理页把这台机器的 IP 加进去，或者换一把 Key。');
     }
   }
 

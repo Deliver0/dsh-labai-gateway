@@ -528,7 +528,7 @@ node winhost/tools/check_charts.mjs usage.json      # 用 /gw/api/admin/usage �
 
 ## 发版（改了插件代码才需要）
 
-索引源：`https://cdn.jsdelivr.net/gh/Deliver0/dsh-labai-gateway@v1.4.2/index.json`（`@main` 是滚动版，CDN 有数小时缓存）。jsDelivr 打不开时用 `https://raw.githubusercontent.com/Deliver0/dsh-labai-gateway/v1.4.2/index.json`。
+索引源：`https://cdn.jsdelivr.net/gh/Deliver0/dsh-labai-gateway@v1.4.3/index.json`（`@main` 是滚动版，CDN 有数小时缓存）。jsDelivr 打不开时用 `https://raw.githubusercontent.com/Deliver0/dsh-labai-gateway/v1.4.3/index.json`。
 
 DSH format-1 索引的 Git 源必须是 `source.type: "git"` + 规范 https URL + **40 位小写 commit SHA**，不能用 `"github"`、不能填分支名。所以发版是两步提交，避免「索引引用自己」：
 
