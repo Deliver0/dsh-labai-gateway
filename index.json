@@ -47,11 +47,11 @@
       "versions": [
         {
           "version": "1.4.6",
-          "publishTimestamp": 1797427349,
+          "publishTimestamp": 1797428368,
           "source": {
             "type": "git",
             "url": "https://github.com/Deliver0/dsh-labai-gateway",
-            "commit": "8f800a7deaca05b9b5603ed0e2b5644f47fefff8"
+            "commit": "ef9b8d5a6e8b1b6bda726e9f69ba117ae9dd6ace"
           },
           "engines": {
             "dsh": ">=0.2.1"
