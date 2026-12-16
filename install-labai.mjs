@@ -29,7 +29,7 @@ import readline from 'node:readline';
 // 常量
 // ---------------------------------------------------------------------------
 
-const SCRIPT_VERSION = '1.4.5';
+const SCRIPT_VERSION = '1.4.6';
 
 // 只给自动化测试用（--no-key-check）：关掉「拿 Key 去打网关」和「回环换网卡」。
 let NO_KEY_CHECK = false;
@@ -492,6 +492,11 @@ function updateCordis(file, block, { remove = false } = {}) {
 
   // 1) 先摘掉上次写的整段标记块。用 while：老版本脚本曾经重复追加过，
   //    磁盘上可能同时存在好几个标记块，一次全清掉才算幂等。
+  // 标记块里夹着的「别人的」条目要先抠出来。最典型的是 DSH 自己写进去的
+  // agent-default-model（用户选的默认模型）：它有时会落在我们这段标记块
+  // 里面，整块替换时就被一起删掉了 —— 表现就是「重跑一次 update.bat，
+  // 默认模型又变回去了」。这里按顶层 "- id: X" 抠出来，写完新块再贴回末尾。
+  const keep = [];
   let had = false;
   for (;;) {
     let b = -1;
@@ -507,6 +512,23 @@ function updateCordis(file, block, { remove = false } = {}) {
       }
     }
     if (b < 0 || e <= b) break;
+    for (let k = b + 1; k < e; k++) {
+      const m = /^- id:\s*(\S+)\s*$/.exec(lines[k]);
+      if (!m) continue;
+      const fid = m[1];
+      if (fid === 'llm-pi-ai') continue;
+      let stop = e;
+      for (let j = k + 1; j < e; j++) {
+        if (/^- /.test(lines[j])) {
+          stop = j;
+          break;
+        }
+      }
+      if (!keep.some((kb) => kb[0] === lines[k])) {
+        keep.push(lines.slice(k, stop));
+      }
+      k = stop - 1;
+    }
     had = true;
     lines.splice(b, e - b + 1);
     // 收掉留下的连续空行
@@ -515,7 +537,24 @@ function updateCordis(file, block, { remove = false } = {}) {
     }
   }
 
+  // 把抠出来的条目贴回文件末尾。文件里已经有同 id 的就不贴，免得重复。
+  const appendKept = () => {
+    for (const blk of keep) {
+      const m = /^- id:\s*(\S+)\s*$/.exec(blk[0]);
+      if (!m) continue;
+      const fid = m[1];
+      const esc = fid.replace(/[.*+?^$\{\}()|[\]\\]/g, '\\$&');
+      const re = new RegExp('^- id:\\s*' + esc + '\\s*$');
+      if (lines.some((ln) => re.test(ln))) continue;
+      while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
+      if (lines.length) lines.push('');
+      for (const l of blk) lines.push(l);
+      say('  已保留你原来的条目：' + fid, gray);
+    }
+  };
+
   if (remove) {
+    appendKept();
     writeText(file, lines.join(eol), bom);
     return { changed: had, merged: false };
   }
@@ -620,6 +659,7 @@ function updateCordis(file, block, { remove = false } = {}) {
     }
 
     lines.splice(provIdx + 1, 0, ...insert);
+    appendKept();
     writeText(file, lines.join(eol).replace(/\s+$/, '') + eol, bom);
     return { changed: true, merged: true };
   }
@@ -629,6 +669,7 @@ function updateCordis(file, block, { remove = false } = {}) {
   if (lines.length) lines.push('');
   const body = block.replace(/\r?\n/g, eol);
   lines.push(...body.split(/\r?\n/));
+  appendKept();
   writeText(file, lines.join(eol) + eol, bom);
   return { changed: true, merged: false };
 }

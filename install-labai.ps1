@@ -63,7 +63,7 @@ $LAB_ID     = "lab-ai-gateway-v1"
 
 # 写进配置块的版本号。有了它，重跑脚本才能分清「第一次装」和「升级」——
 # 第一次装没必要说"更新了什么"，升级才要说。
-$SCRIPT_VERSION = "1.4.5"
+$SCRIPT_VERSION = "1.4.6"
 
 # --------------------------------------------------------------------------
 # 小工具
@@ -401,6 +401,11 @@ function Update-Cordis([string]$path, [string]$block, [switch]$Remove) {
     #    用 while 循环：老版本脚本曾经因为正则被写坏而重复追加过，
     #    磁盘上可能同时存在好几个标记块。一次全清掉才算幂等。
     $had = $false
+    # 标记块里夹着的「别人的」条目要先抠出来。最典型的是 DSH 自己写进去的
+    # agent-default-model（用户选的默认模型）：它有时会落在我们这段标记块
+    # 里面，整块替换时就被一起删掉了 —— 表现就是「重跑一次 update.bat，
+    # 默认模型又变回去了」。这里按顶层 "- id: X" 抠出来，写完新块再贴回末尾。
+    $keep = New-Object System.Collections.Generic.List[object]
     while ($true) {
         $b = -1; $e = -1
         for ($k = 0; $k -lt $lines.Count; $k++) {
@@ -408,6 +413,24 @@ function Update-Cordis([string]$path, [string]$block, [switch]$Remove) {
             if ($b -ge 0 -and $lines[$k].Trim() -eq $MARK_END) { $e = $k; break }
         }
         if ($b -lt 0 -or $e -le $b) { break }
+        for ($k = $b + 1; $k -lt $e; $k++) {
+            $m = [regex]::Match($lines[$k], "^- id:\s*(\S+)\s*$")
+            if (-not $m.Success) { continue }
+            $fid = $m.Groups[1].Value
+            if ($fid -eq "llm-pi-ai") { continue }
+            $stop = $e
+            for ($j = $k + 1; $j -lt $e; $j++) {
+                if ($lines[$j] -match "^- ") { $stop = $j; break }
+            }
+            $dup = $false
+            foreach ($kb in $keep) { if ($kb[0] -eq $lines[$k]) { $dup = $true; break } }
+            if (-not $dup) {
+                $blk = @()
+                for ($j = $k; $j -lt $stop; $j++) { $blk += $lines[$j] }
+                $keep.Add($blk)
+            }
+            $k = $stop - 1
+        }
         $had = $true
         $lines.RemoveRange($b, $e - $b + 1)
         # 收掉留下的连续空行
@@ -416,7 +439,26 @@ function Update-Cordis([string]$path, [string]$block, [switch]$Remove) {
         }
     }
 
+    # 把抠出来的条目贴回文件末尾。文件里已经有同 id 的就不贴，免得重复。
+    $appendKept = {
+        foreach ($blk in $keep) {
+            $fid = ([regex]::Match($blk[0], "^- id:\s*(\S+)\s*$")).Groups[1].Value
+            $already = $false
+            foreach ($ln in $lines) {
+                if ($ln -match ("^- id:\s*" + [regex]::Escape($fid) + "\s*$")) { $already = $true; break }
+            }
+            if ($already) { continue }
+            while ($lines.Count -gt 0 -and $lines[$lines.Count - 1].Trim().Length -eq 0) {
+                $lines.RemoveAt($lines.Count - 1)
+            }
+            if ($lines.Count -gt 0) { $lines.Add("") }
+            foreach ($l in $blk) { $lines.Add($l) }
+            Say "  已保留你原来的条目：$fid" "Gray"
+        }
+    }
+
     if ($Remove) {
+        & $appendKept
         Write-TextFile $path ($lines -join $nl) $file.Bom
         return $had
     }
@@ -507,6 +549,7 @@ function Update-Cordis([string]$path, [string]$block, [switch]$Remove) {
         }
         $at = $provIdx + 1
         $lines.InsertRange($at, [string[]]$insert)
+        & $appendKept
         Write-TextFile $path (($lines -join $nl).TrimEnd() + $nl) $file.Bom
         Say "  已并入你原有的 llm-pi-ai 段" "Green"
         return $true
@@ -519,6 +562,7 @@ function Update-Cordis([string]$path, [string]$block, [switch]$Remove) {
     }
     if ($lines.Count -gt 0) { $lines.Add("") }
     foreach ($bl in ($body -split "`n")) { $lines.Add($bl) }
+    & $appendKept
     Write-TextFile $path (($lines -join $nl) + $nl) $file.Bom
     return $true
 }

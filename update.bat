@@ -80,17 +80,22 @@ rem ---------------------------------------------------------------------------
 :fetch
 set "NEW=%~1.new"
 if exist "%NEW%" del /f /q "%NEW%" >nul 2>nul
-set "ZIP=%TEMP%\labai-installer.zip"
-set "DIR=%TEMP%\labai-installer"
-if exist "%ZIP%" del /f /q "%ZIP%" >nul 2>nul
-if exist "%DIR%" rmdir /s /q "%DIR%" >nul 2>nul
+rem Unique temp name per run: a leftover labai-installer folder from an
+rem earlier failed run used to make for /r pick up a stale install-labai.ps1.
+set "TAG=%RANDOM%"
+set "ZIP=%TEMP%\labai-installer-%TAG%.zip"
+set "DIR=%TEMP%\labai-installer-%TAG%"
 
 curl.exe -fsSL --max-time 120 "https://github.com/%REPO%/archive/refs/heads/%BRANCH%.zip" -o "%ZIP%" >nul 2>nul
 if not exist "%ZIP%" powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/%REPO%/archive/refs/heads/%BRANCH%.zip' -OutFile '%ZIP%' } catch { }" >nul 2>nul
 if not exist "%ZIP%" exit /b 1
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%DIR%' -Force } catch { }" >nul 2>nul
-for /r "%DIR%" %%F in (install-labai.ps1) do copy /y "%%F" "%NEW%" >nul 2>nul
+rem GitHub archive has one top-level folder named <repo>-<branch>. Take the
+rem script from there; only fall back to a recursive search if that misses.
+set "SRC=%DIR%\dsh-labai-gateway-main\install-labai.ps1"
+if exist "%SRC%" copy /y "%SRC%" "%NEW%" >nul 2>nul
+if not exist "%NEW%" for /r "%DIR%" %%F in (install-labai.ps1) do copy /y "%%F" "%NEW%" >nul 2>nul
 
 if exist "%NEW%" for %%A in ("%NEW%") do if %%~zA GTR 5000 goto :fetchok
 if exist "%NEW%" del /f /q "%NEW%" >nul 2>nul
@@ -103,3 +108,4 @@ move /y "%NEW%" "%~1" >nul 2>nul
 if exist "%ZIP%" del /f /q "%ZIP%" >nul 2>nul
 if exist "%DIR%" rmdir /s /q "%DIR%" >nul 2>nul
 exit /b 0
+
