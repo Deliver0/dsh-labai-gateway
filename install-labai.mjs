@@ -29,7 +29,7 @@ import readline from 'node:readline';
 // 常量
 // ---------------------------------------------------------------------------
 
-const SCRIPT_VERSION = '1.4.4';
+const SCRIPT_VERSION = '1.4.5';
 
 // 只给自动化测试用（--no-key-check）：关掉「拿 Key 去打网关」和「回环换网卡」。
 let NO_KEY_CHECK = false;
@@ -374,8 +374,8 @@ function buildBlock(baseUrl, apiKey) {
     '        models:',
     '          - id: deepseek-flash',
     '            name: DeepSeek Flash',
-    '            contextWindow: 128000',
-    '            maxTokens: 8192',
+    '            contextWindow: 1000000',
+    '            maxTokens: 384000',
     '            # 只有 flash 支持看图。不写 input 的话 DSH 按纯文本处理，粘贴图片会被拦掉。',
     '            input: [text, image]',
     '            # off 必须映射成 null：pi-ai 靠 map.off !== null 判断能不能彻底关思考，',
@@ -388,8 +388,8 @@ function buildBlock(baseUrl, apiKey) {
     '              max: max',
     '          - id: deepseek-v4-pro',
     '            name: DeepSeek V4 Pro',
-    '            contextWindow: 128000',
-    '            maxTokens: 8192',
+    '            contextWindow: 1000000',
+    '            maxTokens: 384000',
     '            # v4-pro 不支持看图，别加 input: image（加了前端放行、上游才 400）。',
     '            reasoningEfforts:',
     '              off: null',

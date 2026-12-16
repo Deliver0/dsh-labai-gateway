@@ -1754,18 +1754,44 @@ def api_quota_block(member_id: str) -> JSONResponse | None:
     )
 
 
+# 上游官方 /v1/models 给的模型元数据（2026-12-14 起的 V4.1-Flash-1214）。
+# DSH 侧看的是 cordis.patch.yml 里写的 contextWindow / maxTokens，不读这里；
+# 但 Cherry Studio 这类客户端会按这几个字段显示窗口、模态和徽标。
+# 官方 API 返回：context_window 1048576，max_output_tokens 393216，effort 支持 low/high/max。
+MODEL_META = {
+    "deepseek-flash": {
+        "name": "DeepSeek-V4.1-Flash-1214",
+        "context_window": 1048576,
+        "max_output_tokens": 393216,
+        "input_modalities": ["text", "image"],
+        "output_modalities": ["text"],
+        "effort": {"supported_levels": ["low", "high", "max"], "default_level": "high"},
+        "client_metadata": {"deepseek-harness": {"badge": {"text": "1214", "tone": "info"}}},
+    },
+    "deepseek-v4-pro": {
+        "name": "DeepSeek-V4-Pro",
+        "context_window": 1048576,
+        "max_output_tokens": 393216,
+        "input_modalities": ["text"],
+        "output_modalities": ["text"],
+        "effort": {"supported_levels": ["low", "high", "max"], "default_level": "high"},
+    },
+}
+
+
 @app.get("/v1/models")
 def v1_models(request: Request):
     ident, reason = api_identity(request)
     if ident is None:
         return api_deny(reason)
-    return {
-        "object": "list",
-        "data": [
-            {"id": m["id"], "object": "model", "created": 0, "owned_by": "lab"}
-            for m in CONF["models"]
-        ],
-    }
+    data = []
+    for m in CONF["models"]:
+        item = {"id": m["id"], "object": "model", "created": 0, "owned_by": "lab"}
+        meta = MODEL_META.get(m["id"])
+        if meta:
+            item.update(meta)
+        data.append(item)
+    return {"object": "list", "data": data}
 
 
 @app.post("/v1/chat/completions")
